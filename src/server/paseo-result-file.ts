@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { reportText } from '../domain/report.ts';
+
 import type { LaunchIntent } from './paseo-adapter.ts';
 
 const maxFileBytes = 128_000 * 4;
@@ -11,7 +11,7 @@ export function prepareResultDirectory(path: string): string {
   return realpathSync(directory);
 }
 
-export function readPublishedResult({ id, resultPath }: Pick<LaunchIntent, 'id' | 'resultPath'>): string | null {
+export function publishedResult({ id, resultPath }: Pick<LaunchIntent, 'id' | 'resultPath'>): string | null {
   if (!resultPath || !isAbsolute(resultPath) || basename(resultPath) !== id + '.json') return null;
   try {
     if (realpathSync(dirname(resultPath)) !== dirname(resultPath)) return null;
@@ -37,8 +37,4 @@ export function readPublishedResult({ id, resultPath }: Pick<LaunchIntent, 'id' 
   } catch {
     return null;
   }
-}
-
-export function publishedReport(launch: LaunchIntent): string | null {
-  return reportText(readPublishedResult(launch), launch.id, launch.agentId, true);
 }

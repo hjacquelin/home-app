@@ -86,6 +86,9 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
               {entry.kind === 'report' && (
                 <>
                   <a className="button preview" href={reportPath(entry.id, true)}>{entry.title}</a>
+                  {entry.tickets?.map(ticket => (
+                    <a key={ticket.href} className="button preview" href={ticket.href} target="_blank" rel="noreferrer">{ticket.label}</a>
+                  ))}
                   <p className="muted">{entry.reviewedAt ? 'Reviewed' : 'Awaiting review'}</p>
                 </>
               )}
@@ -129,12 +132,12 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
                     <p className="muted">{runStatuses[entry.run.status]}</p>
                   )}
                   {entry.run?.session && <SessionLinks session={entry.run.session} />}
-                  {entry.status === 'open' && entry.owner === 'ai' && (!entry.run || entry.run.status === 'unfinished') && (
+                  {!entry.ticketDraft && entry.status === 'open' && entry.owner === 'ai' && (!entry.run || entry.run.status === 'unfinished') && (
                     <button type="button" disabled={busy} onClick={() => onRunTask(entry.id)}>
                       {startingTask === entry.id ? 'Starting…' : 'Run with AI'}
                     </button>
                   )}
-                  {entry.status === 'open' && (
+                  {!entry.ticketDraft && entry.status === 'open' && (
                     <button
                       type="button"
                       aria-label={'Mark done for ' + entry.text}

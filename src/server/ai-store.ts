@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { sessionLinks, type AiReport, type AiRunStatus, type TaskRun } from '../domain/ai.ts';
 import type { Task, Topic } from '../domain/workflow.ts';
+import { ticketLink } from './ticket-drafting.ts';
 import type { LaunchIntent, RunIntent, WorkspaceIntent } from './paseo-adapter.ts';
 
 interface AiConfiguration {
@@ -12,17 +13,20 @@ interface AiConfiguration {
   resultDirectory?: string;
 }
 
-type ReportRow = Omit<AiReport, 'kind' | 'session'> & { hostId: string; agentId: string };
+type ReportRow = Omit<AiReport, 'kind' | 'session'> & { hostId: string; agentId: string; referencesJson: string | null };
 
 const reportProjection = `
   SELECT ai_reports.run_id AS id, ai_runs.topic_id AS topicId, ai_runs.task AS title,
     ai_reports.text, ai_reports.created_at AS createdAt, ai_reports.reviewed_at AS reviewedAt,
-    ai_runs.host_id AS hostId, ai_runs.agent_id AS agentId
+    ai_runs.host_id AS hostId, ai_runs.agent_id AS agentId, ticket_draft_reports.references_json AS referencesJson
   FROM ai_reports JOIN ai_runs ON ai_reports.run_id = ai_runs.id
+  LEFT JOIN ticket_draft_reports ON ticket_draft_reports.run_id = ai_reports.run_id
 `;
 
-function reportFromRow({ hostId, agentId, ...report }: ReportRow): AiReport {
-  return { ...report, kind: 'report', session: sessionLinks(hostId, agentId) };
+function reportFromRow({ hostId, agentId, referencesJson, ...report }: ReportRow): AiReport {
+  const references = referencesJson ? JSON.parse(referencesJson) as string[] : null;
+  return { ...report, kind: 'report', session: sessionLinks(hostId, agentId),
+    ...(references && { tickets: references.map((reference, index) => ticketLink(report.id, reference, index)) }) };
 }
 
 type Workspace = WorkspaceIntent & { hostId: string | null; established: number };
@@ -58,12 +62,21 @@ export class AiStore {
         created_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS ai_runs_by_task ON ai_runs(task_id);
+      CREATE TABLE IF NOT EXISTS ticket_draft_tasks (
+        topic_id TEXT PRIMARY KEY REFERENCES topics(id),
+        task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+        spec_reference TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS ai_reports (
         run_id TEXT PRIMARY KEY REFERENCES ai_runs(id),
         turn_id TEXT NOT NULL,
         text TEXT NOT NULL,
         created_at TEXT NOT NULL,
         reviewed_at TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS ticket_draft_reports (
+        run_id TEXT PRIMARY KEY REFERENCES ai_reports(run_id),
+        references_json TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ai_successful_turns (
         run_id TEXT NOT NULL REFERENCES ai_runs(id),
@@ -82,35 +95,60 @@ export class AiStore {
   }
 
   begin(topic: Topic, task: Task, config: AiConfiguration, createdAt: string): BeginRun {
-    return this.transaction(() => {
-      const eligible = this.database.prepare(`
-        SELECT 1 FROM tasks WHERE id = ? AND topic_id = ? AND owner = 'ai' AND completed_at IS NULL
-      `).get(task.id, topic.id);
-      if (!eligible) return { status: 'ineligible' };
-      const current = this.recoverableRuns(task.id)[0];
-      if (current && current.status !== 'unfinished') return { status: 'existing', run: current };
+    return this.transaction(() => this.beginRun(topic, task.id, task.text, config, createdAt));
+  }
 
-      const title = topic.title ?? topic.captures[0]?.text.slice(0, 80) ?? 'Home Topic';
-      const workspace = this.reserveWorkspace(topic, config);
-      const id = randomUUID();
-      const run: RunIntent = {
-        id, topicId: topic.id, taskId: task.id, task: task.text, agentId: randomUUID(),
-        resultPath: config.resultDirectory ? join(config.resultDirectory, id + '.json') : null,
-        model: config.model ?? null, workspaceId: workspace.workspaceId,
-        context: JSON.stringify({
-          id: topic.id, title,
-          thread: topic.thread.map(entry => (
-            entry.kind === 'task' ? { kind: entry.kind, text: entry.text, owner: entry.owner, status: entry.status }
-              : { kind: entry.kind, text: entry.text }
-          )),
-        }),
-      };
-      this.database.prepare(`
-        INSERT INTO ai_runs (id, topic_id, task_id, task, context, agent_id, model, result_path, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?)
-      `).run(run.id, run.topicId, run.taskId, run.task, run.context, run.agentId, run.model, run.resultPath ?? null, createdAt);
-      return { status: 'created', run: { ...run, hostId: null, sessionConfirmed: 0, status: 'starting' } };
+  beginTicketDraft(topic: Topic, reference: string, config: AiConfiguration, createdAt: string): BeginRun {
+    return this.transaction(() => {
+      const text = 'Draft implementation tickets';
+      const existing = this.database.prepare('SELECT task_id AS id FROM ticket_draft_tasks WHERE topic_id = ?')
+        .get(topic.id) as { id: string } | undefined;
+      const id = existing?.id ?? randomUUID();
+      if (!existing) {
+        this.database.prepare("INSERT INTO tasks (id, topic_id, text, owner, created_at, request_id) VALUES (?, ?, ?, 'ai', ?, ?)")
+          .run(id, topic.id, text, createdAt, id);
+        this.database.prepare('INSERT INTO ticket_draft_tasks (topic_id, task_id, spec_reference) VALUES (?, ?, ?)')
+          .run(topic.id, id, reference);
+      }
+      return this.beginRun(topic, id, text, config, createdAt);
     });
+  }
+
+  isTicketDraftTask(taskId: string): boolean {
+    return Boolean(this.database.prepare('SELECT 1 FROM ticket_draft_tasks WHERE task_id = ?').get(taskId));
+  }
+
+  private beginRun(topic: Topic, taskId: string, taskText: string, config: AiConfiguration, createdAt: string): BeginRun {
+    const eligible = this.database.prepare(`
+      SELECT 1 FROM tasks WHERE id = ? AND topic_id = ? AND owner = 'ai' AND completed_at IS NULL
+    `).get(taskId, topic.id);
+    if (!eligible) return { status: 'ineligible' };
+    const draft = this.database.prepare('SELECT spec_reference AS specReference FROM ticket_draft_tasks WHERE task_id = ?')
+      .get(taskId) as { specReference: string } | undefined;
+    const current = this.recoverableRuns(taskId)[0];
+    if (current && (draft || current.status !== 'unfinished')) return { status: 'existing', run: current };
+
+    const title = topic.title ?? topic.captures[0]?.text.slice(0, 80) ?? 'Home Topic';
+    const workspace = this.reserveWorkspace(topic, config);
+    const id = randomUUID();
+    const run: RunIntent = {
+      id, topicId: topic.id, taskId, task: taskText, agentId: randomUUID(),
+      resultPath: config.resultDirectory ? join(config.resultDirectory, id + '.json') : null,
+      model: config.model ?? null, workspaceId: workspace.workspaceId,
+      ...(draft && { ticketDraft: { ...draft, repository: workspace.repository } }),
+      context: draft ? '' : JSON.stringify({
+        id: topic.id, title,
+        thread: topic.thread.map(entry => (
+          entry.kind === 'task' ? { kind: entry.kind, text: entry.text, owner: entry.owner, status: entry.status }
+            : { kind: entry.kind, text: entry.text }
+        )),
+      }),
+    };
+    this.database.prepare(`
+      INSERT INTO ai_runs (id, topic_id, task_id, task, context, agent_id, model, result_path, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?)
+    `).run(run.id, run.topicId, run.taskId, run.task, run.context, run.agentId, run.model, run.resultPath ?? null, createdAt);
+    return { status: 'created', run: { ...run, hostId: null, sessionConfirmed: 0, status: 'starting' } };
   }
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {
@@ -164,15 +202,18 @@ export class AiStore {
   }
 
   recoverableRuns(taskId?: string): RecoverableRun[] {
-    return this.database.prepare(`
+    const rows = this.database.prepare(`
       SELECT r.id, r.topic_id AS topicId, r.task_id AS taskId, r.task, r.context, r.agent_id AS agentId,
         r.model, r.result_path AS resultPath, r.host_id AS hostId, r.session_confirmed AS sessionConfirmed,
-        r.status, w.workspace_id AS workspaceId
+        r.status, w.workspace_id AS workspaceId, w.repository, d.spec_reference AS specReference
       FROM ai_runs r JOIN ai_workspaces w ON w.topic_id = r.topic_id JOIN tasks t ON t.id = r.task_id
+      LEFT JOIN ticket_draft_tasks d ON d.task_id = r.task_id
       WHERE t.owner = 'ai' AND t.completed_at IS NULL AND r.status <> 'completed'
         AND r.rowid = (SELECT MAX(rowid) FROM ai_runs WHERE task_id = r.task_id)
         AND (? IS NULL OR r.task_id = ?)
-    `).all(taskId ?? null, taskId ?? null) as unknown as RecoverableRun[];
+    `).all(taskId ?? null, taskId ?? null) as unknown as (RecoverableRun & { specReference: string | null; repository: string })[];
+    return rows.map(({ specReference, repository, ...run }) =>
+      specReference ? { ...run, ticketDraft: { specReference, repository } } : run);
   }
 
   setStatus(runId: string, status: AiRunStatus): void {
@@ -210,7 +251,7 @@ export class AiStore {
     };
   }
 
-  acceptReport(run: LaunchIntent, turnId: string, text: string, createdAt: string): boolean {
+  acceptReport(run: LaunchIntent, turnId: string, text: string, createdAt: string, tickets?: string[]): boolean {
     return this.transaction(() => {
       const inserted = this.database.prepare(`
         INSERT INTO ai_reports (run_id, turn_id, text, created_at)
@@ -221,6 +262,10 @@ export class AiStore {
         ON CONFLICT(run_id) DO NOTHING
       `).run(turnId, text, createdAt, run.id, run.hostId, run.agentId, run.taskId, run.taskId);
       if (!inserted.changes) return false;
+      if (tickets) {
+        this.database.prepare('INSERT INTO ticket_draft_reports (run_id, references_json) VALUES (?, ?)')
+          .run(run.id, JSON.stringify(tickets));
+      }
 
       this.database.prepare(`
         UPDATE tasks SET completed_at = ? WHERE id = ? AND completed_at IS NULL
@@ -228,6 +273,18 @@ export class AiStore {
       this.database.prepare("UPDATE ai_runs SET status = 'completed', session_confirmed = 1 WHERE id = ?").run(run.id);
       return true;
     });
+  }
+
+  ticketReference(reportId: string, index: number) {
+    const row = this.database.prepare(`
+      SELECT d.references_json AS referencesJson, w.repository
+      FROM ticket_draft_reports d JOIN ai_runs r ON r.id = d.run_id
+      JOIN ai_workspaces w ON w.topic_id = r.topic_id
+      WHERE d.run_id = ?
+    `).get(reportId) as { referencesJson: string; repository: string } | undefined;
+    if (!row) return null;
+    const reference = (JSON.parse(row.referencesJson) as string[])[index];
+    return reference ? { repository: row.repository, reference } : null;
   }
 
   pendingReports(): AiReport[] {

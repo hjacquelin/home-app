@@ -28,7 +28,7 @@ function specReference(input: unknown): string | null {
   return reference.split('/').every(segment => segment && segment !== '.' && segment !== '..') ? reference : null;
 }
 
-export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, now: () => Date, repoPath: string) {
+export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, now: () => Date, repoPath: (topicId: string) => string) {
   app.post<{ Params: TopicParams & { captureId: string }; Body: StartInitiativeBody }>(
     '/api/topics/:topicId/captures/:captureId/initiative', (request, reply) => {
       const { topicId, captureId } = request.params;
@@ -66,7 +66,7 @@ export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, 
     const reference = store.getInitiative(request.params.topicId)?.spec?.reference;
     if (reference && !webReference.test(reference)) {
       try {
-        const root = await realpath(repoPath);
+        const root = await realpath(repoPath(request.params.topicId));
         const file = await realpath(resolve(root, reference));
         const pathInRepo = relative(root, file);
         if (pathInRepo && !isAbsolute(pathInRepo) && pathInRepo !== '..' && !pathInRepo.startsWith('..' + sep) &&
@@ -78,6 +78,6 @@ export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, 
         if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
       }
     }
-    return reply.code(404).send({ message: 'Spec file not found in the Home repo.' });
+    return reply.code(404).send({ message: 'Spec file not found in the Initiative repo.' });
   });
 }

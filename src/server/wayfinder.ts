@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
 import type { LaunchIntent, RunObservation } from './paseo-adapter.ts';
-import { prepareResultDirectory, readPublishedResult } from './paseo-result-file.ts';
+import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
 import { sameCheckout, trackerCheckout, trackerChild, trackerMap } from './wayfinder-tracker.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
@@ -67,7 +67,7 @@ export function registerWayfinder(
     const { paseo } = config;
     const existing = inFlight.get(run.id);
     if (existing) return existing;
-    const published = readPublishedResult(run);
+    const published = publishedResult(run);
     if (published && run.hostId && accept(run.id, published, true)) return;
     if (observers.has(run.id) && run.confirmed) return;
     if (!sameCheckout(run.checkout)) {

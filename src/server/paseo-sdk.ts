@@ -2,16 +2,18 @@ import { createPaseoClient, type PaseoClient } from '@getpaseo/client';
 import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, WorkspaceIntent } from './paseo-adapter.ts';
 import { PaseoTranscript } from './paseo-transcript.ts';
 
+import { ticketDraftInstructions } from './ticket-drafting.ts';
 import { wayfinderPrompt } from './wayfinder-prompt.ts';
 
 function taskPrompt(intent: LaunchIntent): string {
   const result = {
-    version: 1, kind: 'report', runId: intent.id,
-    ...(intent.resultPath ? { agentId: intent.agentId } : {}),
+    version: 1, kind: intent.ticketDraft ? 'published_tickets' : 'report', runId: intent.id,
+    ...(intent.ticketDraft && { tickets: ['<published ticket reference>'] }),
+    ...(intent.resultPath || intent.ticketDraft ? { agentId: intent.agentId } : {}),
     reportMarkdown: '<your complete Markdown report>',
   };
   return [
-    'The user explicitly asked you to complete the selected AI task from Home.',
+    ...(intent.ticketDraft ? ticketDraftInstructions(intent) : ['The user explicitly asked you to complete the selected AI task from Home.']),
     'If you need input, ask a focused question in Paseo and wait for the user to reply.',
     'When the selected task is complete, use this standalone JSON object as your entire final assistant message.',
     JSON.stringify(result),

@@ -17,6 +17,7 @@ export interface RunIntent {
   workspaceId: string;
   purpose?: 'think' | 'usage-review' | 'wayfinder';
   resultPath?: string | null;
+  ticketDraft?: { specReference: string; repository: string };
 }
 
 export interface LaunchIntent extends Omit<RunIntent, 'model'> {

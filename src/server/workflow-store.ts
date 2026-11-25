@@ -253,6 +253,7 @@ export class WorkflowStore {
     for (const task of tasks) {
       const run = this.ai.taskRun(task.id);
       if (run) task.run = run;
+      if (this.ai.isTicketDraftTask(task.id)) task.ticketDraft = true;
       const sourceCaptureId = sources.get(task.id);
       if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }

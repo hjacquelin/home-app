@@ -24,6 +24,7 @@ export interface Task extends Capture {
   status: TaskStatus;
   completedAt: string | null;
   run?: TaskRun;
+  ticketDraft?: true;
   sourceCaptureId?: string;
 }
 

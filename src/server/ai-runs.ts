@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { reportText } from '../domain/report.ts';
 import type { RecoverableRun } from './ai-store.ts';
 import type { LaunchIntent, PaseoAdapter, RunObservation, SessionAddress, WorkspaceIntent } from './paseo-adapter.ts';
-import { prepareResultDirectory, publishedReport } from './paseo-result-file.ts';
+import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
+import { localTicket, ticketDraftResult } from './ticket-drafting.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export interface AiOptions {
@@ -12,6 +13,7 @@ export interface AiOptions {
   model?: string;
   resultDirectory?: string;
   wayfinderTracker?: string;
+  initiativeProjects?: Record<string, { repository: string; projectId?: string }>;
 }
 
 function sameSession(intent: LaunchIntent, address: SessionAddress | null): boolean {
@@ -49,18 +51,20 @@ export function registerAiRuns(
       return;
     }
 
-    const text = reportText(observation.finalMessage, launch.id, launch.agentId);
-    if (text) {
-      if (store.ai.acceptReport(launch, observation.turnId, text, now().toISOString())) stopObserving(launch.id);
-    }
+    acceptResult(launch, observation.turnId, observation.finalMessage);
     if (observation.finalMessage !== null) store.ai.checkSuccessfulTurn(launch.id, observation.turnId);
   }
 
-  function recoverPublishedReport(launch: LaunchIntent): boolean {
-    const text = publishedReport(launch);
-    if (!text || !store.ai.acceptReport(launch, '', text, now().toISOString())) return false;
+  function acceptResult(launch: LaunchIntent, turnId: string, message: string | null, fromFile = false): boolean {
+    const draft = ticketDraftResult(message, launch);
+    const text = launch.ticketDraft ? draft?.text : reportText(message, launch.id, launch.agentId, fromFile);
+    if (!text || !store.ai.acceptReport(launch, turnId, text, now().toISOString(), draft?.tickets)) return false;
     stopObserving(launch.id);
     return true;
+  }
+
+  function recoverPublishedReport(launch: LaunchIntent): boolean {
+    return acceptResult(launch, '', publishedResult(launch), true);
   }
 
   function reconcile(run: RecoverableRun): Promise<void> | undefined {
@@ -134,20 +138,47 @@ export function registerAiRuns(
   app.get('/api/reports/pending', () => store.ai.pendingReports());
   app.get<{ Params: { reportId: string } }>('/api/reports/:reportId', (request, reply) =>
     store.ai.report(request.params.reportId) ?? reply.code(404).send({ message: 'Report not found.' }));
+  app.get<{ Params: { reportId: string; index: string } }>('/api/reports/:reportId/tickets/:index', (request, reply) => {
+    const { reportId, index } = request.params;
+    const saved = /^\d+$/.test(index) ? store.ai.ticketReference(reportId, Number(index)) : null;
+    const text = saved && localTicket(saved.repository, reportId, saved.reference);
+    return text === null
+      ? reply.code(404).send({ message: 'Implementation ticket not found.' })
+      : reply.header('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(text);
+  });
   app.post<{ Params: { reportId: string } }>('/api/reports/:reportId/review', (request, reply) =>
     store.ai.reviewReport(request.params.reportId, now().toISOString())
       ? reply.code(204).send()
       : reply.code(404).send({ message: 'Report not found.' }));
+
+  app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/runs', async (request, reply) => {
+    const topic = store.getTopic(request.params.topicId);
+    if (!topic?.initiative) return reply.code(404).send({ message: 'Initiative not found.' });
+    const spec = topic.initiative.spec;
+    if (!spec?.approvedAt) return reply.code(409).send({ message: 'Approve the linked Spec before drafting tickets.' });
+    if (!config) return reply.code(503).send({ message: 'Paseo is not configured.' });
+
+    const project = config.initiativeProjects?.[topic.id] ?? config;
+    const workspace = store.ai.workspace(topic.id);
+    if (workspace && (workspace.repository !== project.repository || workspace.projectId !== (project.projectId ?? null))) {
+      return reply.code(409).send({ message: 'This Initiative already has a Paseo workspace in a different project.' });
+    }
+    const resultDirectory = config.resultDirectory && prepareResultDirectory(config.resultDirectory);
+    const intent = store.ai.beginTicketDraft(topic, spec.reference, { ...project, model: config.model, resultDirectory }, now().toISOString());
+    if (intent.status !== 'ineligible') await reconcile(intent.run);
+    return reply.code(202).send(store.getTopic(topic.id));
+  });
 
   app.post<{ Params: { topicId: string; taskId: string } }>('/api/topics/:topicId/tasks/:taskId/runs', async (request, reply) => {
     const { topicId, taskId } = request.params;
     const topic = store.getTopic(topicId);
     const task = topic?.thread.find(entry => entry.kind === 'task' && entry.id === taskId);
     if (!topic || task?.kind !== 'task') return reply.code(404).send({ message: 'Task not found.' });
+    if (store.ai.isTicketDraftTask(taskId)) return reply.code(409).send({ message: 'Use the Initiative ticket drafting action.' });
     if (!config) return reply.code(503).send({ message: 'Paseo is not configured.' });
 
     const resultDirectory = config.resultDirectory && prepareResultDirectory(config.resultDirectory);
-    const intent = store.ai.begin(topic, task, { ...config, resultDirectory }, now().toISOString());
+    const intent = store.ai.begin(topic, task, { ...config, ...config.initiativeProjects?.[topicId], resultDirectory }, now().toISOString());
     if (intent.status === 'ineligible') return reply.code(409).send({ message: 'Choose an open AI task.' });
     await reconcile(intent.run);
     return reply.code(202).send(store.getTopic(topicId));

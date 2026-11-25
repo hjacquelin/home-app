@@ -119,6 +119,9 @@ export const linkInitiativeSpec = (topicId: string, reference: string) =>
 export const approveInitiativeSpec = (topicId: string) =>
   readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/spec/approve`, { method: 'POST' });
 
+export const runTicketDraft = (topicId: string) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/ticket-drafting/runs', { method: 'POST' });
+
 export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });
 
 export async function setReminderSubscription(endpoint: string | null): Promise<void> {

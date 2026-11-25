@@ -129,6 +129,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   app.post<{ Params: TopicParams & { taskId: string } }>('/api/topics/:topicId/tasks/:taskId/complete', (request, reply) => {
     const { topicId, taskId } = request.params;
+    if (store.ai.isTicketDraftTask(taskId)) return reply.code(409).send({ message: 'Paseo completes the drafting task after publication.' });
     return store.completeTask(topicId, taskId, now().toISOString()) ??
       reply.code(404).send({ message: 'Task not found.' });
   });
@@ -138,7 +139,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   const stopThinking = registerThinking(app, store, now, validRequestId, ai, provisionWorkspace);
   const stopWayfinder = registerWayfinder(app, store, now, validRequestId, ai);
   const stopUsageReview = registerUsageReview(app, store, now, validRequestId, ai);
-  registerInitiatives(app, store, now, repoPath);
+  registerInitiatives(app, store, now, topicId => ai?.initiativeProjects?.[topicId]?.repository ?? repoPath);
   registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
