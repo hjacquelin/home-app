@@ -6,9 +6,21 @@ export interface Capture {
 
 export type TopicNoteKind = 'reflection' | 'takeaway';
 
-export interface ThreadEntry extends Capture {
+export interface ThreadNote extends Capture {
   kind: 'original-capture' | 'capture' | TopicNoteKind;
 }
+
+export type TaskOwner = 'user' | 'ai';
+export type TaskStatus = 'open' | 'done';
+
+export interface Task extends Capture {
+  kind: 'task';
+  owner: TaskOwner;
+  status: TaskStatus;
+  completedAt: string | null;
+}
+
+export type ThreadEntry = ThreadNote | Task;
 
 export interface Topic {
   id: string;

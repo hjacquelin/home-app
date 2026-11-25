@@ -1,5 +1,5 @@
 import type { ReminderSettings } from '../domain/reminders.ts';
-import type { Library, Topic, TopicNoteKind } from '../domain/workflow.ts';
+import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
 async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
@@ -35,6 +35,18 @@ export const saveTopicNote = (id: string, kind: TopicNoteKind, text: string, req
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, text, requestId }),
+  });
+
+export const saveTask = (id: string, text: string, owner: TaskOwner, requestId: string) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(id) + '/tasks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, owner, requestId }),
+  });
+
+export const completeTask = (topicId: string, taskId: string) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/tasks/' + encodeURIComponent(taskId) + '/complete', {
+    method: 'POST',
   });
 
 export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AnchorHTMLAttributes, MouseEvent } from 'react';
 import type { CapturePreview, Topic } from '../domain/workflow.ts';
-import { getLibrary, revisitTopic } from './api.ts';
+import { completeTask, getLibrary, revisitTopic } from './api.ts';
 import { CaptureForm } from './capture-form.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
@@ -102,6 +102,8 @@ function TopicScreen({
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<TopicEdit | 'capture' | null>(null);
   const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
+  const [completingTask, setCompletingTask] = useState<string | null>(null);
+  const [completionFailed, setCompletionFailed] = useState(false);
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -124,6 +126,20 @@ function TopicScreen({
     setEditing(null);
   }
 
+  async function markTaskDone(taskId: string) {
+    if (completingTask) return;
+    setCompletingTask(taskId);
+    setCompletionFailed(false);
+    setNotice('');
+    try {
+      finish(await completeTask(id, taskId), 'Task marked done.');
+    } catch {
+      setCompletionFailed(true);
+    } finally {
+      setCompletingTask(null);
+    }
+  }
+
   const cancel = () => setEditing(null);
   if (editing === 'capture') {
     return <CaptureForm topicId={id} onSaved={updated => finish(updated, 'Capture saved.')} onCancel={cancel} />;
@@ -137,17 +153,26 @@ function TopicScreen({
       {notice && <p className="notice" role="status">{notice}</p>}
       <div className="topic-heading">
         <h1>{topic?.title ?? 'Capture'}</h1>
-        {topic && <button type="button" onClick={() => setEditing('rename')}>Rename</button>}
+        {topic && <button type="button" disabled={!!completingTask} onClick={() => setEditing('rename')}>Rename</button>}
       </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
-      {topic && <TopicThread entries={topic.thread} previousVisit={previousVisit} />}
+      {completionFailed && <p className="error" role="alert">Home couldn’t confirm that the task was marked done. Try again.</p>}
+      {topic && (
+        <TopicThread
+          entries={topic.thread}
+          previousVisit={previousVisit}
+          completingTask={completingTask}
+          onMarkTaskDone={markTaskDone}
+        />
+      )}
       <div className="actions">
         {topic && (
           <>
-            <button type="button" onClick={() => setEditing('reflection')}>Add a reflection</button>
-            <button type="button" onClick={() => setEditing('takeaway')}>Save a takeaway</button>
-            <button type="button" onClick={() => setEditing('capture')}>Add a related Capture</button>
+            <button type="button" disabled={!!completingTask} onClick={() => setEditing('reflection')}>Add a reflection</button>
+            <button type="button" disabled={!!completingTask} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
+            <button type="button" disabled={!!completingTask} onClick={() => setEditing('capture')}>Add a related Capture</button>
+            <button type="button" disabled={!!completingTask} onClick={() => setEditing('task')}>Add a task</button>
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>

@@ -105,6 +105,25 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
   });
 
+  app.post<{ Params: TopicParams; Body: CaptureBody & { owner?: unknown } }>('/api/topics/:topicId/tasks', (request, reply) => {
+    const { owner, text: input, requestId } = request.body ?? {};
+    const text = captureText(input);
+    if (!text) return reply.code(400).send({ message: 'Enter a task to save.' });
+    if (owner !== 'user' && owner !== 'ai') return reply.code(400).send({ message: 'Choose a task owner.' });
+    if (!validRequestId(requestId)) return reply.code(400).send({ message: 'Task request ID is invalid.' });
+
+    const result = store.addTask(request.params.topicId, text, owner, requestId, now().toISOString());
+    if (!result) return reply.code(404).send({ message: 'Topic not found.' });
+    if (result.status === 'conflict') return reply.code(409).send({ message: 'This request already saved a different task.' });
+    return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
+  });
+
+  app.post<{ Params: TopicParams & { taskId: string } }>('/api/topics/:topicId/tasks/:taskId/complete', (request, reply) => {
+    const { topicId, taskId } = request.params;
+    return store.completeTask(topicId, taskId, now().toISOString()) ??
+      reply.code(404).send({ message: 'Task not found.' });
+  });
+
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();

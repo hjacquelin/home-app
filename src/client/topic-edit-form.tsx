@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Topic, TopicNoteKind } from '../domain/workflow.ts';
-import { renameTopic, saveTopicNote } from './api.ts';
+import type { TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
+import { renameTopic, saveTask, saveTopicNote } from './api.ts';
 
-export type TopicEdit = 'rename' | TopicNoteKind;
+export type TopicEdit = 'rename' | 'task' | TopicNoteKind;
 
 const fields = {
   rename: { heading: 'Rename Topic', label: 'Topic name', submit: 'Save name', notice: 'Topic renamed.' },
   reflection: { heading: 'Add a reflection', label: 'Your reflection', submit: 'Save reflection', notice: 'Reflection saved.' },
   takeaway: { heading: 'Save a takeaway', label: 'Your takeaway', submit: 'Save takeaway', notice: 'Takeaway saved.' },
+  task: { heading: 'Add a task', label: 'Task description', submit: 'Save task', notice: 'Task saved.' },
 };
 
 export function TopicEditForm({ topic, edit, onSaved, onCancel }: {
@@ -19,9 +20,10 @@ export function TopicEditForm({ topic, edit, onSaved, onCancel }: {
 }) {
   const rename = edit === 'rename';
   const [draft, setDraft] = useState(rename ? topic.title ?? '' : '');
+  const [owner, setOwner] = useState<TaskOwner>('user');
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const attempt = useRef<{ text: string; id: string } | null>(null);
+  const attempt = useRef<{ text: string; owner: TaskOwner; id: string } | null>(null);
   const field = fields[edit];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -34,8 +36,12 @@ export function TopicEditForm({ topic, edit, onSaved, onCancel }: {
       if (rename) {
         updated = await renameTopic(topic.id, draft);
       } else {
-        if (attempt.current?.text !== draft) attempt.current = { text: draft, id: crypto.randomUUID() };
-        updated = await saveTopicNote(topic.id, edit, draft, attempt.current.id);
+        if (attempt.current?.text !== draft || attempt.current.owner !== owner) {
+          attempt.current = { text: draft, owner, id: crypto.randomUUID() };
+        }
+        updated = edit === 'task'
+          ? await saveTask(topic.id, draft, owner, attempt.current.id)
+          : await saveTopicNote(topic.id, edit, draft, attempt.current.id);
       }
     } catch {
       setFailed(true);
@@ -59,6 +65,20 @@ export function TopicEditForm({ topic, edit, onSaved, onCancel }: {
           readOnly={saving}
           required
         />
+        {edit === 'task' && (
+          <>
+            <label htmlFor="task-owner">Task owner</label>
+            <select
+              id="task-owner"
+              value={owner}
+              onChange={event => setOwner(event.target.value === 'ai' ? 'ai' : 'user')}
+              disabled={saving}
+            >
+              <option value="user">You</option>
+              <option value="ai">AI</option>
+            </select>
+          </>
+        )}
         {failed && <p className="error" role="alert">Home couldn’t confirm the save. Try again.</p>}
         <div className="actions">
           <button className="primary" type="submit" disabled={saving || !draft.trim()}>

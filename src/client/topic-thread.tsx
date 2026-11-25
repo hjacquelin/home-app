@@ -5,11 +5,17 @@ const labels: Record<ThreadEntry['kind'], string> = {
   capture: 'Capture',
   reflection: 'Reflection',
   takeaway: 'Takeaway',
+  task: 'Task',
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function TopicThread({ entries, previousVisit }: { entries: ThreadEntry[]; previousVisit: string | null }) {
+export function TopicThread({ entries, previousVisit, completingTask, onMarkTaskDone }: {
+  entries: ThreadEntry[];
+  previousVisit: string | null;
+  completingTask: string | null;
+  onMarkTaskDone: (taskId: string) => void;
+}) {
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
   const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
   const latest = additions.at(-1);
@@ -34,6 +40,21 @@ export function TopicThread({ entries, previousVisit }: { entries: ThreadEntry[]
               <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">
                 {entry.text}
               </p>
+              {entry.kind === 'task' && (
+                <>
+                  <p className="muted">{entry.owner === 'user' ? 'You' : 'AI'} · {entry.status === 'open' ? 'Open' : 'Done'}</p>
+                  {entry.status === 'open' && (
+                    <button
+                      type="button"
+                      aria-label={'Mark done for ' + entry.text}
+                      onClick={() => onMarkTaskDone(entry.id)}
+                      disabled={completingTask !== null}
+                    >
+                      {completingTask === entry.id ? 'Marking done…' : 'Mark done'}
+                    </button>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ol>

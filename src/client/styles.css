@@ -29,7 +29,7 @@ h2 { margin: 12px 0 8px; font-size: 1.05rem; }
 p { margin: 8px 0 14px; }
 h1, p, .preview { overflow-wrap: anywhere; }
 .muted, time { color: #4b5c56; }
-button, input, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; }
 
 button, .button {
   display: inline-flex;
@@ -65,7 +65,7 @@ button:disabled {
 
 label { display: block; margin-bottom: 8px; }
 
-input, textarea {
+input, select, textarea {
   display: block;
   width: 100%;
   padding: 12px;
@@ -76,6 +76,7 @@ input, textarea {
 }
 
 textarea { min-height: 140px; resize: vertical; }
+label[for="task-owner"] { margin-top: 12px; }
 
 .topic-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .topic-heading h1 { min-width: 0; }
@@ -137,5 +138,7 @@ textarea { min-height: 140px; resize: vertical; }
 
 .timeline time { display: block; font-size: .8rem; }
 .timeline p { margin-bottom: 0; }
+.timeline .task button { margin-top: 8px; }
+.timeline .task::before { border-radius: 2px; background: #527480; }
 .timeline .reflection::before { border-radius: 2px; background: #777769; }
 .timeline .takeaway::before { border-radius: 1px; transform: rotate(45deg); background: #815c31; }

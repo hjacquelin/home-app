@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { CapturePreview, Library, ThreadEntry, Topic, TopicNoteKind } from '../domain/workflow.ts';
+import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
 import { ReminderStore } from './reminder-store.ts';
 
 type EntrySave =
@@ -50,6 +50,16 @@ export class WorkflowStore {
           OR (kind <> 'capture' AND capture_id IS NULL AND text IS NOT NULL AND request_id IS NOT NULL))
       ) STRICT;
       CREATE INDEX IF NOT EXISTS thread_entries_by_topic ON topic_thread_entries(topic_id, created_at);
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL REFERENCES topics(id),
+        text TEXT NOT NULL,
+        owner TEXT NOT NULL CHECK (owner IN ('user', 'ai')),
+        created_at TEXT NOT NULL,
+        completed_at TEXT,
+        request_id TEXT NOT NULL UNIQUE
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
     this.reminders = new ReminderStore(this.database);
   }
@@ -119,6 +129,44 @@ export class WorkflowStore {
     });
   }
 
+  addTask(topicId: string, text: string, owner: TaskOwner, requestId: string, createdAt: string): EntrySave | null {
+    return this.transaction(() => {
+      if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
+
+      const existing = this.database.prepare(`
+        SELECT topic_id AS topicId, text, owner FROM tasks WHERE request_id = ?
+      `).get(requestId);
+      if (existing) {
+        if (existing.topicId !== topicId || existing.text !== text || existing.owner !== owner) {
+          return { status: 'conflict' };
+        }
+        return { status: 'replayed', topic: this.getTopic(topicId)! };
+      }
+
+      this.database.prepare(`
+        INSERT INTO tasks (id, topic_id, text, owner, created_at, request_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), topicId, text, owner, createdAt, requestId);
+      return { status: 'created', topic: this.getTopic(topicId)! };
+    });
+  }
+
+  completeTask(topicId: string, taskId: string, completedAt: string): Topic | null {
+    return this.transaction(() => {
+      const task = this.database.prepare(`
+        SELECT completed_at AS completedAt FROM tasks WHERE topic_id = ? AND id = ?
+      `).get(topicId, taskId);
+      if (!task) return null;
+
+      if (task.completedAt === null) {
+        this.database.prepare(`
+          UPDATE tasks SET completed_at = ? WHERE topic_id = ? AND id = ?
+        `).run(completedAt, topicId, taskId);
+      }
+      return this.getTopic(topicId);
+    });
+  }
+
   getTopic(id: string): Topic | null {
     const topic = this.database.prepare(`
       SELECT id, title, (
@@ -128,7 +176,7 @@ export class WorkflowStore {
     `).get(id) as Omit<Topic, 'captures' | 'thread'> | undefined;
     if (!topic) return null;
 
-    const thread = this.database.prepare(`
+    const notes = this.database.prepare(`
       SELECT id, text, createdAt, kind FROM (
         SELECT captures.id, captures.text, captures.created_at AS createdAt,
           CASE captures.is_original WHEN 1 THEN 'original-capture' ELSE 'capture' END AS kind,
@@ -140,8 +188,14 @@ export class WorkflowStore {
         SELECT id, text, created_at, kind, rowid, NULL
         FROM topic_thread_entries WHERE topic_id = ? AND kind <> 'capture'
       ) ORDER BY createdAt, entry_order, capture_order
-    `).all(id, id) as unknown as ThreadEntry[];
-    const captures = thread
+    `).all(id, id) as unknown as ThreadNote[];
+    const tasks = this.database.prepare(`
+      SELECT id, text, 'task' AS kind, owner, created_at AS createdAt, completed_at AS completedAt,
+        CASE WHEN completed_at IS NULL THEN 'open' ELSE 'done' END AS status
+      FROM tasks WHERE topic_id = ? ORDER BY created_at, rowid
+    `).all(id) as unknown as Task[];
+    const thread = [...notes, ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     return { ...topic, captures, thread };
