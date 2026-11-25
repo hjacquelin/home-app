@@ -1,3 +1,4 @@
+import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { sessionLinks } from '../domain/ai.ts';
@@ -7,15 +8,7 @@ import type { AiOptions } from './ai-runs.ts';
 import type { AiStore } from './ai-store.ts';
 import type { LaunchIntent, RunIntent } from './paseo-adapter.ts';
 
-function topicContext(topic: Topic) {
-  return {
-    id: topic.id,
-    title: topic.title,
-    thread: topic.thread.map(entry => entry.kind === 'task'
-      ? { id: entry.id, kind: entry.kind, text: entry.text, owner: entry.owner, status: entry.status }
-      : { id: entry.id, kind: entry.kind, text: entry.text }),
-  };
-}
+import { topicContext } from './topic-context.ts';
 
 type SessionRow = Omit<ThinkingSession, 'session' | 'result'> & {
   hostId: string | null;
@@ -59,7 +52,7 @@ export class ThinkingStore {
 
   begin(topic: Topic, captureId: string, includedTopics: Topic[], id: string, config: AiOptions) {
     const includedIds = JSON.stringify(includedTopics.map(topic => topic.id));
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const previous = this.database.prepare(`
         SELECT topic_id AS topicId, capture_id AS captureId, included_topic_ids AS includedIds
         FROM thinking_sessions WHERE id = ?
@@ -86,7 +79,7 @@ export class ThinkingStore {
   }
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       this.ai.bindWorkspace(run.topicId, hostId);
       this.database.prepare('UPDATE thinking_sessions SET host_id = ?, model = ? WHERE id = ?').run(hostId, model, run.id);
       return { ...run, hostId, model };
@@ -105,7 +98,7 @@ export class ThinkingStore {
   }
 
   receive(run: LaunchIntent, turnId: string, result: ThinkingResult): boolean {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const expected = this.database.prepare(`
         SELECT 1 FROM thinking_sessions WHERE id = ? AND host_id = ? AND agent_id = ? AND status <> 'ready'
       `).get(run.id, run.hostId, run.agentId);
@@ -129,7 +122,7 @@ export class ThinkingStore {
   }
 
   decide(topicId: string, id: string, decision: 'accept' | 'decline', now: string) {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const session = this.database.prepare(`
         SELECT result, decision FROM thinking_sessions WHERE topic_id = ? AND id = ?
       `).get(topicId, id);
@@ -185,17 +178,5 @@ export class ThinkingStore {
       SELECT task_id AS taskId, capture_id AS captureId FROM thinking_sessions WHERE topic_id = ? AND task_id IS NOT NULL
     `).all(topicId) as { taskId: string; captureId: string }[];
     return new Map(rows.map(({ taskId, captureId }) => [taskId, captureId]));
-  }
-
-  private transaction<T>(write: () => T): T {
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
-      const result = write();
-      this.database.exec('COMMIT');
-      return result;
-    } catch (error) {
-      this.database.exec('ROLLBACK');
-      throw error;
-    }
   }
 }

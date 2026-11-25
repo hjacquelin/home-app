@@ -100,3 +100,21 @@ test('Wayfinder waits through unrelated or unusable results and records an expli
     rmSync(tracker, { recursive: true, force: true });
   }
 });
+test.each([true, false])('Wayfinder shares a Topic workspace only for the same checkout (%s)', async same => {
+  const repository = mkdtempSync(join(tmpdir(), 'home-wayfinder-workspace-'));
+  const tracker = same ? repository : mkdtempSync(join(tmpdir(), 'home-wayfinder-tracker-'));
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository, wayfinderTracker: tracker, projectId: 'home' } });
+  try {
+    const topic = (await app.inject({ method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() } })).json();
+    const base = '/api/topics/' + topic.id;
+    await app.inject({ method: 'POST', url: base + '/captures/' + topic.captures[0].id + '/wayfinder', payload: { requestId: randomUUID() } });
+    const task = (await app.inject({ method: 'POST', url: base + '/tasks', payload: { text: 'Compare', owner: 'ai', requestId: randomUUID() } })).json().thread.at(-1);
+    await app.inject({ method: 'POST', url: base + '/tasks/' + task.id + '/runs' });
+    expect(paseo.launches).toHaveLength(2);
+    expect(paseo.launches[0].workspaceId === paseo.launches[1].workspaceId).toBe(same);
+    expect(paseo.workspaces).toHaveLength(same ? 1 : 2);
+  } finally {
+    await app.close();
+  }
+});

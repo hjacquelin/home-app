@@ -1,3 +1,4 @@
+import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -84,21 +85,21 @@ export class WorkflowStore {
   }
 
   startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const result = this.initiatives.start(topicId, captureId, title, summary, specReference, createdAt);
       return result && { created: result.created, topic: this.getTopic(result.id)! };
     });
   }
 
   linkInitiativeSpec(topicId: string, reference: string, now: string) {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const status = this.initiatives.linkSpec(topicId, reference, now);
       return { status, topic: status === 'saved' ? this.getTopic(topicId)! : null };
     });
   }
 
   approveInitiativeSpec(topicId: string, now: string) {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const status = this.initiatives.approveSpec(topicId, now);
       return { status, topic: status === 'saved' ? this.getTopic(topicId)! : null };
     });
@@ -109,7 +110,7 @@ export class WorkflowStore {
   }
 
   saveCapture(text: string, requestId: string, createdAt: string): EntrySave {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const existing = this.findCaptureRequest(requestId);
       if (existing) {
         if (existing.text !== text || existing.isOriginal !== 1) return { status: 'conflict' };
@@ -124,7 +125,7 @@ export class WorkflowStore {
   }
 
   saveRelatedCapture(topicId: string, text: string, requestId: string, createdAt: string): EntrySave | null {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
 
       const existing = this.findCaptureRequest(requestId);
@@ -145,7 +146,7 @@ export class WorkflowStore {
   }
 
   addTopicNote(topicId: string, kind: TopicNoteKind, text: string, requestId: string, createdAt: string): EntrySave | null {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
 
       const existing = this.database.prepare(`
@@ -167,18 +168,18 @@ export class WorkflowStore {
   }
 
   renameTopic(id: string, title: string): Topic | null {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       this.database.prepare('UPDATE topics SET title = ? WHERE id = ?').run(title, id);
       return this.getTopic(id);
     });
   }
 
   addTask(topicId: string, text: string, owner: TaskOwner, requestId: string, createdAt: string): EntrySave | null {
-    return this.transaction(() => this.writeTask(topicId, text, owner, requestId, createdAt));
+    return immediateTransaction(this.database, () => this.writeTask(topicId, text, owner, requestId, createdAt));
   }
 
   addUsageReviewTasks(tasks: { topicId: string; text: string; requestId: string }[], createdAt: string) {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       for (const { topicId, text, requestId } of tasks) {
         const saved = this.writeTask(topicId, text, 'user', requestId, createdAt);
         if (!saved || saved.status === 'conflict') throw new Error('Could not create usage review task.');
@@ -207,7 +208,7 @@ export class WorkflowStore {
   }
 
   completeTask(topicId: string, taskId: string, completedAt: string): Topic | null {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const task = this.database.prepare(`
         SELECT completed_at AS completedAt FROM tasks WHERE topic_id = ? AND id = ?
       `).get(topicId, taskId);
@@ -285,7 +286,7 @@ export class WorkflowStore {
   }
 
   revisitTopic(id: string, visitedAt: string): Topic | null {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const topic = this.getTopic(id);
       if (topic) this.recordTopicRevisit(id, visitedAt);
       return topic;
@@ -310,17 +311,5 @@ export class WorkflowStore {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(id, topicId, text, createdAt, requestId, Number(original));
     return id;
-  }
-
-  private transaction<T>(write: () => T): T {
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
-      const result = write();
-      this.database.exec('COMMIT');
-      return result;
-    } catch (error) {
-      if (this.database.isTransaction) this.database.exec('ROLLBACK');
-      throw error;
-    }
   }
 }

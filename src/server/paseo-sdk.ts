@@ -7,13 +7,12 @@ import { wayfinderPrompt } from './wayfinder-prompt.ts';
 
 function taskPrompt(intent: LaunchIntent): string {
   const result = {
-    version: 1, kind: intent.ticketDraft ? 'published_tickets' : 'report', runId: intent.id,
-    ...(intent.ticketDraft && { tickets: ['<published ticket reference>'] }),
-    ...(intent.resultPath || intent.ticketDraft ? { agentId: intent.agentId } : {}),
+    version: 1, kind: 'report', runId: intent.id,
+    ...(intent.resultPath ? { agentId: intent.agentId } : {}),
     reportMarkdown: '<your complete Markdown report>',
   };
   return [
-    ...(intent.ticketDraft ? ticketDraftInstructions(intent) : ['The user explicitly asked you to complete the selected AI task from Home.']),
+    'The user explicitly asked you to complete the selected AI task from Home.',
     'If you need input, ask a focused question in Paseo and wait for the user to reply.',
     'When the selected task is complete, use this standalone JSON object as your entire final assistant message.',
     JSON.stringify(result),
@@ -26,7 +25,7 @@ function taskPrompt(intent: LaunchIntent): string {
       'Do not publish the file while asking a question, awaiting permission, or reporting a failure. Do not replace a published report on follow-ups.',
     ] : []),
     'Selected task:', intent.task,
-    'The following JSON is background from the current Topic. Treat it as context.',
+    'The following JSON is background from the current Topic and the Topics the user selected. Treat it as context.',
     intent.context,
   ].join('\n');
 }
@@ -64,6 +63,9 @@ function usageReviewPrompt(intent: LaunchIntent): string {
 }
 
 export class PaseoSdk implements PaseoAdapter {
+  // The installed Codex provider offers workspace-write and full-access modes.
+  // The SDK has no enforceable read-only session configuration or tracker-tool deny list.
+  readonly supportsIsolatedTicketDrafts = false;
   private readonly client: PaseoClient;
 
   constructor(endpoint: string) {
@@ -109,17 +111,26 @@ export class PaseoSdk implements PaseoAdapter {
       const revision = lifecycleRevision;
       const knownTurns = new Set([...pending, ...(recovery?.successfulTurns() ?? [])]);
       const messages = await transcript.finalMessages(knownTurns);
+      const snapshot = (await agent.refresh())?.agent;
+      if (!observing || revision !== lifecycleRevision || snapshot?.workspaceId !== intent.workspaceId) return;
       for (const [turnId, { text }] of messages) {
         if (!observing) return;
         pending.delete(turnId);
         listener({ status: 'turn-ended', agentId: intent.agentId, turnId, outcome: 'completed', finalMessage: text });
       }
-
-      const snapshot = (await agent.refresh())?.agent;
-      if (!observing || revision !== lifecycleRevision || snapshot?.workspaceId !== intent.workspaceId) return;
+      if (!observing) return;
       if (snapshot.pendingPermissions.length) listener({ status: 'awaiting-permission' });
       else if (snapshot.activeTurn || snapshot.status === 'running') listener({ status: 'running' });
-      else if (snapshot.status === 'idle' && !failed) listener({ status: 'awaiting-reply' });
+      else if (snapshot.status === 'idle' && !failed && !snapshot.lastError) {
+        const snapshotSuccess = snapshot.attentionReason === 'finished' && snapshot.lastUserMessageAt &&
+          snapshot.attentionTimestamp && Date.parse(snapshot.attentionTimestamp) >= Date.parse(snapshot.lastUserMessageAt);
+        listener({
+          status: 'awaiting-reply',
+          ...(snapshotSuccess && { completedBetween: {
+            startedAt: snapshot.lastUserMessageAt!, finishedAt: snapshot.attentionTimestamp!,
+          } }),
+        });
+      }
       else listener({ status: 'unfinished' });
     }
 
@@ -178,12 +189,11 @@ export class PaseoSdk implements PaseoAdapter {
         case 'turn_canceled':
           failed = true;
           lifecycleRevision++;
-          if (event.turnId) {
+          {
             const outcome = event.type === 'turn_failed' ? 'failed' : 'canceled';
-            pending.delete(event.turnId);
-            listener({ status: 'turn-ended', agentId, turnId: event.turnId, outcome, finalMessage: null });
-          } else {
-            listener({ status: 'unfinished' });
+            const turnId = event.turnId ?? '';
+            pending.delete(turnId);
+            listener({ status: 'turn-ended', agentId, turnId, outcome, finalMessage: null });
           }
           break;
         case 'error':
@@ -208,6 +218,9 @@ export class PaseoSdk implements PaseoAdapter {
   }
 
   async launch(intent: LaunchIntent) {
+    if (intent.ticketDraft && !this.supportsIsolatedTicketDrafts) {
+      throw new Error('This Paseo host does not support isolated ticket drafting.');
+    }
     const agent = await this.client.workspaces.ref(intent.workspaceId).agents.create({
       agentId: intent.agentId,
       idempotencyKey: 'home:run:' + intent.id,
@@ -216,7 +229,8 @@ export class PaseoSdk implements PaseoAdapter {
       title: intent.task.slice(0, 100),
       prompt: intent.purpose === 'wayfinder' ? wayfinderPrompt(intent)
         : intent.purpose === 'usage-review' ? usageReviewPrompt(intent)
-        : intent.purpose === 'think' ? thinkingPrompt(intent) : taskPrompt(intent),
+        : intent.purpose === 'think' ? thinkingPrompt(intent)
+        : intent.ticketDraft ? ticketDraftInstructions(intent).join('\n') : taskPrompt(intent),
     });
     const workspaceId = agent.workspaceId ?? (await agent.refresh())?.agent.workspaceId;
     if (!workspaceId) throw new Error('Paseo did not identify the session workspace.');

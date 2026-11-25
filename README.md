@@ -47,7 +47,9 @@ Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the 
 
 ## Draft Initiative tickets
 
-Link and approve the Spec in the Initiative, then choose **Draft implementation tickets** and **Run with AI**. Open the Paseo session from the Thread. If the tracker needs setup, complete it in that session. Review the proposed tickets and explicitly approve publication in Paseo. After publication, the Initiative Thread shows the session, report, and links to the published tickets.
+The installed Paseo Codex provider offers Default Permissions, Auto-review, and Full Access. Each allows filesystem writes, and the SDK does not provide a way for Home to enforce a draft session without tracker write authority. Home blocks **Run with AI** for ticket drafting on this adapter.
+
+With an adapter that isolates drafts from tracker writes, link and approve the Spec in the Initiative and choose **Draft implementation tickets** and **Run with AI**. Review the breakdown in Paseo, then review and approve the exact proposal in Home. Home publishes the approved files to the local Markdown tracker and links the report, tickets, and session in the Initiative Thread. The publisher requires the repository to declare the supported Markdown layout in `docs/agents/issue-tracker.md`.
 
 Dedicated repos can be configured before the Initiative's first AI run. Set `HOME_INITIATIVE_PROJECTS` to a JSON object keyed by the Initiative's Topic ID (the last part of its Home URL). Each entry takes an absolute `repository` path and an optional Paseo `projectId`. For example, `{"<topic-id>":{"repository":"C:/Projects/Gate","projectId":"<paseo-project-id>"}}`. An Initiative without an entry uses the Home repo and project defaults.
 

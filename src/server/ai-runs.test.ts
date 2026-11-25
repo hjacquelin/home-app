@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { expect, it } from 'vitest';
@@ -96,6 +100,68 @@ it('keeps ambiguous or invalid results open and saves a valid successful report 
     expect(saved).toMatchObject({ id, kind: 'report', text: report.reportMarkdown, session: pending[0].session });
     expect(saved.reviewedAt).toEqual(expect.any(String));
   } finally {
+    await app.close();
+  }
+});
+it('snapshots only explicitly included Topic context', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: 'C:/Home' } });
+  try {
+    const { runUrl } = await addTask(app, 'ai', 'Compare hinges');
+    const capture = async (text: string) => (await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text, requestId: randomUUID() },
+    })).json().id;
+    const included = await capture('Include the hinge dimensions');
+    await capture('Private unrelated note');
+    expect((await app.inject({ method: 'POST', url: runUrl, payload: { includedTopicIds: ['bad'] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: runUrl, payload: { includedTopicIds: [included, included] } })).statusCode).toBe(202);
+    expect(paseo.launches).toHaveLength(1);
+    expect(paseo.launches[0].context).toContain('Include the hinge dimensions');
+    expect(paseo.launches[0].context).not.toContain('Private unrelated note');
+  } finally {
+    await app.close();
+  }
+});
+it('keeps a repository-only Initiative override out of the global Paseo project', async () => {
+  const paseo = new FakePaseo();
+  const initiativeProjects: Record<string, { repository: string }> = {};
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: 'C:/Home', projectId: 'home', initiativeProjects } });
+  try {
+    const source = (await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text: 'The gate', requestId: randomUUID() },
+    })).json();
+    const initiative = (await app.inject({
+      method: 'POST', url: '/api/topics/' + source.id + '/captures/' + source.captures[0].id + '/initiative',
+      payload: { title: 'Gate', summary: 'Repair the hinge' },
+    })).json();
+    initiativeProjects[initiative.id] = { repository: 'C:/Gate' };
+    const { runUrl } = await addTask(app, 'ai', 'Compare hinges', '/api/topics/' + initiative.id);
+    expect((await app.inject({ method: 'POST', url: runUrl })).statusCode).toBe(202);
+    expect(paseo.workspaces).toMatchObject([{ repository: 'C:/Gate', projectId: null }]);
+  } finally {
+    await app.close();
+  }
+});
+it('preserves the SQLite error when a failed write already rolled back its transaction', async () => {
+  const paseo = new FakePaseo();
+  const databasePath = join(mkdtempSync(join(tmpdir(), 'home-rollback-')), 'home.sqlite');
+  const app = createApp({ databasePath, ai: { paseo, repository: 'C:/Home' } });
+  const fixtureDatabase = new DatabaseSync(databasePath);
+  try {
+    const { runUrl } = await addTask(app, 'ai', 'Compare hinges');
+    fixtureDatabase.exec(`
+      CREATE TRIGGER fixture_rollback BEFORE INSERT ON ai_runs
+      BEGIN SELECT RAISE(ROLLBACK, 'fixture write rolled back'); END;
+    `);
+    const failed = await app.inject({ method: 'POST', url: runUrl });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json().message).toBe('fixture write rolled back');
+    expect(paseo.launches).toHaveLength(0);
+    fixtureDatabase.exec('DROP TRIGGER fixture_rollback');
+    expect((await app.inject({ method: 'POST', url: runUrl })).statusCode).toBe(202);
+    expect(paseo.launches).toHaveLength(1);
+  } finally {
+    fixtureDatabase.close();
     await app.close();
   }
 });

@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { runStatuses, SessionLinks } from './ai-reports.tsx';
-import { getLibrary, startThinking } from './api.ts';
+import { getLibrary, runAiTask, startThinking } from './api.ts';
 
-export function ThinkingForm({ topicId, captureId, onStarted, onCancel }: {
+export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel }: {
   topicId: string;
-  captureId: string;
+  captureId?: string;
+  taskId?: string;
   onStarted: (topic: Topic) => void;
   onCancel: () => void;
 }) {
@@ -32,7 +33,7 @@ export function ThinkingForm({ topicId, captureId, onStarted, onCancel }: {
     setStarting(true);
     setLaunchFailed(false);
     try {
-      onStarted(await startThinking(topicId, captureId, included, requestId));
+      onStarted(await (taskId ? runAiTask(topicId, taskId, included) : startThinking(topicId, captureId!, included, requestId)));
     } catch {
       setLaunchFailed(true);
       setStarting(false);
@@ -41,7 +42,7 @@ export function ThinkingForm({ topicId, captureId, onStarted, onCancel }: {
 
   return (
     <>
-      <h1>Think it through with AI</h1>
+      <h1>{taskId ? 'Run task with AI' : 'Think it through with AI'}</h1>
       <p>AI will read this Topic’s Thread and any additional Topics you select.</p>
       <form onSubmit={start}>
         {choices && choices.length > 0 && (
@@ -65,7 +66,7 @@ export function ThinkingForm({ topicId, captureId, onStarted, onCancel }: {
         {loadingFailed && <p className="error" role="alert">Home couldn’t load other Topics.</p>}
         {launchFailed && <p className="error" role="alert">Home couldn’t confirm the session. Try again.</p>}
         <div className="actions">
-          <button className="primary" type="submit" disabled={starting}>{starting ? 'Starting…' : 'Start thinking with AI'}</button>
+          <button className="primary" type="submit" disabled={starting}>{starting ? 'Starting…' : taskId ? 'Start AI task' : 'Start thinking with AI'}</button>
           <button type="button" onClick={onCancel} disabled={starting}>Cancel</button>
         </div>
       </form>

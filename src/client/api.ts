@@ -6,7 +6,10 @@ import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflo
 
 async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.message === 'string' ? body.message : 'Home request failed (' + response.status + ')');
+  }
   return response.json() as Promise<T>;
 }
 
@@ -36,9 +39,11 @@ export const decideThinking = (topicId: string, sessionId: string, decision: 'ac
     body: JSON.stringify({ decision }),
   });
 
-export const runAiTask = (topicId: string, taskId: string) =>
+export const runAiTask = (topicId: string, taskId: string, includedTopicIds: string[]) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/tasks/' + encodeURIComponent(taskId) + '/runs', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ includedTopicIds }),
   });
 
 export const getPendingReports = (signal: AbortSignal) =>
@@ -49,7 +54,10 @@ export const getReport = (id: string, signal: AbortSignal) =>
 
 export async function reviewReport(id: string): Promise<void> {
   const response = await fetch('/api/reports/' + encodeURIComponent(id) + '/review', { method: 'POST' });
-  if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.message === 'string' ? body.message : 'Home request failed (' + response.status + ')');
+  }
 }
 
 export const getFocus = (signal: AbortSignal) => readJson<Focus>('/api/focus', { signal });
@@ -130,7 +138,10 @@ export async function setReminderSubscription(endpoint: string | null): Promise<
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ endpoint }),
   } : { method: 'DELETE' });
-  if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.message === 'string' ? body.message : 'Home request failed (' + response.status + ')');
+  }
 }
 
 export const getUsageActivity = (signal: AbortSignal) => readJson<UsageActivity>('/api/usage-review', { signal });
@@ -154,3 +165,22 @@ export const getUsageReview = (id: string, signal: AbortSignal) =>
 
 export const createUsageReviewTasks = (id: string, taskIds: string[]) =>
   postUsageReview<UsageReview>('runs/' + encodeURIComponent(id) + '/tasks', { taskIds });
+
+export interface TicketProposal {
+  revision: string;
+  tickets: { filename: string; markdown: string }[];
+}
+
+export async function getTicketProposal(topicId: string, signal: AbortSignal): Promise<TicketProposal | null> {
+  const response = await fetch('/api/topics/' + encodeURIComponent(topicId) + '/ticket-drafting/proposal', { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('Home couldn’t load the ticket proposal.');
+  return response.json() as Promise<TicketProposal>;
+}
+
+export const publishTicketProposal = (topicId: string, revision: string) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/ticket-drafting/proposal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision }),
+  });

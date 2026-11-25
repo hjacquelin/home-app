@@ -14,6 +14,10 @@ test('finds the personal workflow exploration and implementation from Home after
   const child = '01-define-low-friction-capture.md';
   const source = process.env.HOME_DOGFOOD_EXPLORATION_PATH;
   mkdirSync(join(effort, 'issues'), { recursive: true });
+  mkdirSync(join(tracker, 'docs/agents'), { recursive: true });
+  writeFileSync(join(tracker, 'docs/agents/issue-tracker.md'),
+    '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md');
+  const markdown = '# Build Capture\n\nStatus: ready-for-agent\n\nBlocked by: None\n';
   for (const [path, fixture] of [
     ['map.md', `# ${mapTitle}\n\nLabels: wayfinder:map\n\n[${decision}](issues/${child})`],
     ['spec.md', `# ${specTitle}`],
@@ -70,16 +74,15 @@ test('finds the personal workflow exploration and implementation from Home after
     await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const draft = paseo.launches[1];
     expect(draft.ticketDraft?.specReference).toBe(specReference);
-    const implementation = '.scratch/implementation-' + draft.id + '/issues';
     const ticket = '01-build-capture.md';
-    mkdirSync(join(tracker, implementation), { recursive: true });
-    writeFileSync(join(tracker, implementation, ticket), '# Build Capture');
     paseo.emit(draft.agentId, {
       status: 'turn-ended', agentId: draft.agentId, turnId: 'publication', outcome: 'completed',
       finalMessage: JSON.stringify({ version: 1, runId: draft.id, agentId: draft.agentId,
-        kind: 'published_tickets', reportMarkdown: 'Published the fixture implementation ticket.',
-        tickets: [implementation + '/' + ticket] }),
+        kind: 'ticket_proposal', tickets: [{ number: '01', slug: 'build-capture', markdown }] }),
     });
+    await expect(page.getByRole('region', { name: 'Implementation ticket proposal' })).toContainText('Build Capture');
+    await expect(thread.getByRole('link', { name: ticket })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Approve and publish tickets' }).click();
     await expect(thread.getByRole('link', { name: ticket })).toBeVisible();
     archive('backup', livePath, backupPath);
     await page.getByRole('button', { name: 'Clear Active' }).click();
@@ -114,7 +117,7 @@ test('finds the personal workflow exploration and implementation from Home after
     await expect(thread.getByRole('link', { name: 'Open Spec' })).toBeVisible();
     await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const ticketLink = thread.getByRole('link', { name: '01-build-capture.md' });
-    expect(await (await page.request.get(url + await ticketLink.getAttribute('href'))).text()).toBe('# Build Capture');
+    expect(await (await page.request.get(url + await ticketLink.getAttribute('href'))).text()).toBe(markdown);
     await thread.getByRole('link', { name: 'Source Capture' }).click();
     await expect(page.getByTestId('original-capture')).toHaveText(captureText);
   } finally {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -68,10 +68,12 @@ it('recovers the same saved session when the launch response is lost and Home re
   const home = fixture(paseo);
   try {
     const run = await home.launch();
+    paseo.emit(run.agentId, { status: 'awaiting-reply' });
     await home.restart();
     await expect.poll(home.task).toMatchObject({
       status: 'open', run: { id: run.id, session: { nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId } },
     });
+    expect(paseo.launches).toHaveLength(2);
     expect(new Set(paseo.launches.map(({ agentId }) => agentId))).toEqual(new Set([run.agentId]));
   } finally {
     await home.close();
@@ -85,6 +87,7 @@ it('recovers a current atomically published report after a later reply and only 
     const run = await home.launch();
     paseo.emit(run.agentId, { status: 'awaiting-reply' });
     expect(await home.task()).toMatchObject({ status: 'open', run: { status: 'awaiting-reply' } });
+    paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
     await home.disconnect();
 
     expect(run.resultPath).toEqual(expect.any(String));
@@ -93,6 +96,8 @@ it('recovers a current atomically published report after a later reply and only 
     writeFileSync(path + '.tmp', JSON.stringify(result));
     renameSync(path + '.tmp', path);
     paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn', outcome: 'completed', finalMessage: null,
+    }, {
       status: 'turn-ended', agentId: run.agentId, turnId: 'later-turn', outcome: 'completed', finalMessage: 'ACK',
     });
 
@@ -190,3 +195,51 @@ it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpubl
     }
   },
 );
+it('keeps a canceled run open after reconnect reports the agent idle with a sidecar', async () => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    writeFileSync(run.resultPath!, JSON.stringify({
+      version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'Canceled output.',
+    }));
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'canceled', outcome: 'canceled', finalMessage: null,
+    });
+    await home.disconnect();
+    const time = statSync(run.resultPath!).mtimeMs;
+    paseo.emit(run.agentId, { status: 'awaiting-reply', completedBetween: {
+      startedAt: new Date(time - 5_000).toISOString(), finishedAt: new Date(time + 5_000).toISOString(),
+    } });
+    await home.replayOpen('unfinished');
+  } finally {
+    await home.close();
+  }
+});
+it.each([true, false])('recovers an offline sidecar only when the completed turn includes its publication time (%s)', async withinTurn => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    await home.disconnect();
+    writeFileSync(run.resultPath!, JSON.stringify({
+      version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'Verified offline result.',
+    }));
+    const time = statSync(run.resultPath!).mtimeMs;
+    paseo.emit(run.agentId, {
+      status: 'awaiting-reply',
+      completedBetween: {
+        startedAt: new Date(time + (withinTurn ? -5_000 : 1_000)).toISOString(),
+        finishedAt: new Date(time + 5_000).toISOString(),
+      },
+    });
+    if (withinTurn) {
+      await home.restart();
+      await expect.poll(home.pending).toMatchObject([{ id: run.id, text: 'Verified offline result.' }]);
+    } else {
+      await home.replayOpen('awaiting-reply');
+    }
+  } finally {
+    await home.close();
+  }
+});

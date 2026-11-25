@@ -1,9 +1,11 @@
+import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { sessionLinks, type AiReport, type AiRunStatus, type TaskRun } from '../domain/ai.ts';
 import type { Task, Topic } from '../domain/workflow.ts';
-import { ticketLink } from './ticket-drafting.ts';
+import { topicContext } from './topic-context.ts';
+import { ticketLink, type TicketProposal } from './ticket-drafting.ts';
 import type { LaunchIntent, RunIntent, WorkspaceIntent } from './paseo-adapter.ts';
 
 interface AiConfiguration {
@@ -30,7 +32,7 @@ function reportFromRow({ hostId, agentId, referencesJson, ...report }: ReportRow
 }
 
 type Workspace = WorkspaceIntent & { hostId: string | null; established: number };
-export type RecoverableRun = RunIntent & { hostId: string | null; sessionConfirmed: number; status: AiRunStatus };
+export type RecoverableRun = RunIntent & { hostId: string | null; sessionConfirmed: number; dispatched: number; status: AiRunStatus };
 type BeginRun = { status: 'ineligible' } | { status: 'existing' | 'created'; run: RecoverableRun };
 
 export class AiStore {
@@ -67,6 +69,13 @@ export class AiStore {
         task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
         spec_reference TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS ticket_proposals (
+        run_id TEXT PRIMARY KEY REFERENCES ai_runs(id),
+        turn_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        proposal_json TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS ai_reports (
         run_id TEXT PRIMARY KEY REFERENCES ai_runs(id),
         turn_id TEXT NOT NULL,
@@ -86,20 +95,33 @@ export class AiStore {
       ) STRICT;
     `);
     if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'result_path'").get()) {
-      this.transaction(() => {
+      immediateTransaction(this.database, () => {
         if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'result_path'").get()) {
           database.exec('ALTER TABLE ai_runs ADD COLUMN result_path TEXT');
         }
       });
     }
+    immediateTransaction(this.database, () => {
+      if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'dispatched'").get()) {
+        database.exec(`
+          ALTER TABLE ai_runs ADD COLUMN dispatched INTEGER NOT NULL DEFAULT 0;
+        `);
+      }
+      if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'sidecar_blocked'").get()) {
+        database.exec(`
+          ALTER TABLE ai_runs ADD COLUMN sidecar_blocked INTEGER NOT NULL DEFAULT 0;
+          UPDATE ai_runs SET sidecar_blocked = 1 WHERE status = 'unfinished';
+        `);
+      }
+    });
   }
 
-  begin(topic: Topic, task: Task, config: AiConfiguration, createdAt: string): BeginRun {
-    return this.transaction(() => this.beginRun(topic, task.id, task.text, config, createdAt));
+  begin(topic: Topic, task: Task, config: AiConfiguration, createdAt: string, includedTopics: Topic[] = []): BeginRun {
+    return immediateTransaction(this.database, () => this.beginRun(topic, task.id, task.text, config, createdAt, includedTopics));
   }
 
   beginTicketDraft(topic: Topic, reference: string, config: AiConfiguration, createdAt: string): BeginRun {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const text = 'Draft implementation tickets';
       const existing = this.database.prepare('SELECT task_id AS id FROM ticket_draft_tasks WHERE topic_id = ?')
         .get(topic.id) as { id: string } | undefined;
@@ -118,7 +140,7 @@ export class AiStore {
     return Boolean(this.database.prepare('SELECT 1 FROM ticket_draft_tasks WHERE task_id = ?').get(taskId));
   }
 
-  private beginRun(topic: Topic, taskId: string, taskText: string, config: AiConfiguration, createdAt: string): BeginRun {
+  private beginRun(topic: Topic, taskId: string, taskText: string, config: AiConfiguration, createdAt: string, includedTopics: Topic[] = []): BeginRun {
     const eligible = this.database.prepare(`
       SELECT 1 FROM tasks WHERE id = ? AND topic_id = ? AND owner = 'ai' AND completed_at IS NULL
     `).get(taskId, topic.id);
@@ -126,33 +148,28 @@ export class AiStore {
     const draft = this.database.prepare('SELECT spec_reference AS specReference FROM ticket_draft_tasks WHERE task_id = ?')
       .get(taskId) as { specReference: string } | undefined;
     const current = this.recoverableRuns(taskId)[0];
-    if (current && (draft || current.status !== 'unfinished')) return { status: 'existing', run: current };
+    if (current && (draft || !current.dispatched || current.status !== 'unfinished')) return { status: 'existing', run: current };
 
-    const title = topic.title ?? topic.captures[0]?.text.slice(0, 80) ?? 'Home Topic';
     const workspace = this.reserveWorkspace(topic, config);
     const id = randomUUID();
     const run: RunIntent = {
       id, topicId: topic.id, taskId, task: taskText, agentId: randomUUID(),
-      resultPath: config.resultDirectory ? join(config.resultDirectory, id + '.json') : null,
+      resultPath: !draft && config.resultDirectory ? join(config.resultDirectory, id + '.json') : null,
       model: config.model ?? null, workspaceId: workspace.workspaceId,
       ...(draft && { ticketDraft: { ...draft, repository: workspace.repository } }),
       context: draft ? '' : JSON.stringify({
-        id: topic.id, title,
-        thread: topic.thread.map(entry => (
-          entry.kind === 'task' ? { kind: entry.kind, text: entry.text, owner: entry.owner, status: entry.status }
-            : { kind: entry.kind, text: entry.text }
-        )),
+        selectedTaskId: taskId, currentTopic: topicContext(topic), includedTopics: includedTopics.map(topicContext),
       }),
     };
     this.database.prepare(`
       INSERT INTO ai_runs (id, topic_id, task_id, task, context, agent_id, model, result_path, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?)
     `).run(run.id, run.topicId, run.taskId, run.task, run.context, run.agentId, run.model, run.resultPath ?? null, createdAt);
-    return { status: 'created', run: { ...run, hostId: null, sessionConfirmed: 0, status: 'starting' } };
+    return { status: 'created', run: { ...run, hostId: null, sessionConfirmed: 0, dispatched: 0, status: 'starting' } };
   }
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       this.bindWorkspace(run.topicId, hostId);
       this.database.prepare('UPDATE ai_runs SET host_id = ?, model = ? WHERE id = ?').run(hostId, model, run.id);
       return { ...run, hostId, model };
@@ -188,7 +205,7 @@ export class AiStore {
 
   confirmSession(run: LaunchIntent): void {
     this.database.prepare(`
-      UPDATE ai_runs SET session_confirmed = 1,
+      UPDATE ai_runs SET session_confirmed = 1, dispatched = 1,
         status = CASE WHEN status IN ('starting', 'launch-uncertain') THEN 'running' ELSE status END
       WHERE id = ? AND host_id = ? AND agent_id = ?
     `).run(run.id, run.hostId, run.agentId);
@@ -196,7 +213,8 @@ export class AiStore {
 
   markLaunchUncertain(run: LaunchIntent, found: boolean): void {
     this.database.prepare(`
-      UPDATE ai_runs SET status = 'launch-uncertain', session_confirmed = MAX(session_confirmed, ?)
+      UPDATE ai_runs SET status = CASE WHEN status = 'unfinished' THEN status ELSE 'launch-uncertain' END,
+        session_confirmed = MAX(session_confirmed, ?)
       WHERE id = ? AND status <> 'completed'
     `).run(Number(found), run.id);
   }
@@ -205,7 +223,7 @@ export class AiStore {
     const rows = this.database.prepare(`
       SELECT r.id, r.topic_id AS topicId, r.task_id AS taskId, r.task, r.context, r.agent_id AS agentId,
         r.model, r.result_path AS resultPath, r.host_id AS hostId, r.session_confirmed AS sessionConfirmed,
-        r.status, w.workspace_id AS workspaceId, w.repository, d.spec_reference AS specReference
+        r.status, r.dispatched, w.workspace_id AS workspaceId, w.repository, d.spec_reference AS specReference
       FROM ai_runs r JOIN ai_workspaces w ON w.topic_id = r.topic_id JOIN tasks t ON t.id = r.task_id
       LEFT JOIN ticket_draft_tasks d ON d.task_id = r.task_id
       WHERE t.owner = 'ai' AND t.completed_at IS NULL AND r.status <> 'completed'
@@ -217,9 +235,22 @@ export class AiStore {
   }
 
   setStatus(runId: string, status: AiRunStatus): void {
-    this.database.prepare("UPDATE ai_runs SET status = ? WHERE id = ? AND status <> 'completed'").run(status, runId);
+    this.database.prepare(`
+      UPDATE ai_runs SET status = ? WHERE id = ? AND status <> 'completed'
+        AND NOT (status = 'unfinished' AND sidecar_blocked = 1 AND ? = 'awaiting-reply')
+    `).run(status, runId, status);
   }
 
+  failTurn(runId: string, turnId: string): void {
+    immediateTransaction(this.database, () => {
+      this.forgetSuccessfulTurn(runId, turnId);
+      this.database.prepare("UPDATE ai_runs SET status = 'unfinished', sidecar_blocked = 1 WHERE id = ? AND status <> 'completed'").run(runId);
+    });
+  }
+
+  canRecoverSidecar(runId: string): boolean {
+    return Boolean(this.database.prepare('SELECT 1 FROM ai_runs WHERE id = ? AND sidecar_blocked = 0').get(runId));
+  }
   recordSuccessfulTurn(runId: string, turnId: string): void {
     this.database.prepare('INSERT OR IGNORE INTO ai_successful_turns (run_id, turn_id) VALUES (?, ?)').run(runId, turnId);
   }
@@ -252,7 +283,7 @@ export class AiStore {
   }
 
   acceptReport(run: LaunchIntent, turnId: string, text: string, createdAt: string, tickets?: string[]): boolean {
-    return this.transaction(() => {
+    return immediateTransaction(this.database, () => {
       const inserted = this.database.prepare(`
         INSERT INTO ai_reports (run_id, turn_id, text, created_at)
         SELECT id, ?, ?, ? FROM ai_runs
@@ -273,6 +304,30 @@ export class AiStore {
       this.database.prepare("UPDATE ai_runs SET status = 'completed', session_confirmed = 1 WHERE id = ?").run(run.id);
       return true;
     });
+  }
+
+  saveTicketProposal(runId: string, turnId: string, proposal: TicketProposal): void {
+    this.database.prepare(`
+      INSERT INTO ticket_proposals (run_id, turn_id, revision, proposal_json)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(run_id) DO UPDATE SET turn_id = excluded.turn_id, revision = excluded.revision,
+        proposal_json = excluded.proposal_json WHERE approved = 0 AND ticket_proposals.turn_id <> excluded.turn_id
+    `).run(runId, turnId, proposal.revision, JSON.stringify(proposal));
+  }
+
+  latestTicketProposal(topicId: string) {
+    const row = this.database.prepare(`
+      SELECT p.run_id AS runId, p.turn_id AS turnId, p.proposal_json AS json, r.task_id AS taskId
+      FROM ticket_proposals p JOIN ai_runs r ON p.run_id = r.id
+      WHERE r.topic_id = ? AND r.rowid = (SELECT MAX(rowid) FROM ai_runs WHERE task_id = r.task_id)
+    `).get(topicId) as { runId: string; turnId: string; json: string; taskId: string } | undefined;
+    return row && { ...row, proposal: JSON.parse(row.json) as TicketProposal };
+  }
+
+  approveTicketProposal(runId: string, revision: string): boolean {
+    return Boolean(this.database.prepare(`
+      UPDATE ticket_proposals SET approved = 1 WHERE run_id = ? AND revision = ?
+    `).run(runId, revision).changes);
   }
 
   ticketReference(reportId: string, index: number) {
@@ -308,17 +363,5 @@ export class AiStore {
     return Boolean(this.database.prepare(`
       UPDATE ai_reports SET reviewed_at = COALESCE(reviewed_at, ?) WHERE run_id = ?
     `).run(reviewedAt, id).changes);
-  }
-
-  private transaction<T>(write: () => T): T {
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
-      const result = write();
-      this.database.exec('COMMIT');
-      return result;
-    } catch (error) {
-      this.database.exec('ROLLBACK');
-      throw error;
-    }
   }
 }

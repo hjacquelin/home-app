@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
-import type { LaunchIntent, RunObservation } from './paseo-adapter.ts';
+import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
 import { sameCheckout, trackerCheckout, trackerChild, trackerMap, trackerSpec } from './wayfinder-tracker.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerWayfinder(
   app: FastifyInstance, store: WorkflowStore, now: () => Date,
-  validRequestId: (value: unknown) => value is string, config?: AiOptions,
+  validRequestId: (value: unknown) => value is string, config?: AiOptions, provisionWorkspace?: (workspace: WorkspaceIntent) => Promise<void>,
 ) {
   const runs = store.wayfinder;
   const observers = new Map<string, () => void>();
@@ -81,7 +81,10 @@ export function registerWayfinder(
         if (run.hostId && run.hostId !== host) throw new Error('The exploration belongs to another Paseo host.');
         const launch = runs.bind(run, host, run.model ?? await paseo.defaultModel());
         if (stopping) return;
-        if (!run.confirmed && await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
+        if (!run.confirmed && run.workspace.topicId === run.topicId && provisionWorkspace) {
+          store.ai.bindWorkspace(run.topicId, host);
+          await provisionWorkspace(run.workspace);
+        } else if (!run.confirmed && await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
           throw new Error('Paseo returned a different workspace.');
         }
         if (stopping) return;
@@ -138,14 +141,21 @@ export function registerWayfinder(
   app.post<{ Params: { topicId: string; captureId: string }; Body: { requestId?: unknown } }>(
     '/api/topics/:topicId/captures/:captureId/wayfinder', async (request, reply) => {
       const { topicId, captureId } = request.params;
-      const capture = store.getTopic(topicId)?.captures.find(candidate => candidate.id === captureId);
-      if (!capture) return reply.code(404).send({ message: 'Capture not found.' });
+      const topic = store.getTopic(topicId);
+      const capture = topic?.captures.find(candidate => candidate.id === captureId);
+      if (!topic || !capture) return reply.code(404).send({ message: 'Capture not found.' });
       const id = request.body?.requestId;
       if (!validRequestId(id)) return reply.code(400).send({ message: 'Wayfinder request ID is invalid.' });
       const checkout = config && trackerCheckout(config.wayfinderTracker ?? config.repository);
       if (!config || !checkout) return reply.code(503).send({ message: 'The Wayfinder tracker is unavailable.' });
       const directory = config.resultDirectory && prepareResultDirectory(config.resultDirectory);
-      const run = runs.begin(id, topicId, capture, checkout, directory, config.model);
+      const project = config.initiativeProjects?.[topicId] ?? config;
+      const existing = store.ai.workspace(topicId);
+      const topicCheckout = trackerCheckout(existing?.repository ?? project.repository);
+      const workspace = topicCheckout?.root === checkout.root && topicCheckout.identity === checkout.identity
+        ? existing ?? store.ai.reserveWorkspace(topic, project)
+        : undefined;
+      const run = runs.begin(id, topicId, capture, checkout, directory, config.model, workspace);
       if (run.sourceCaptureId !== captureId) return reply.code(409).send({ message: 'This request belongs to another Capture.' });
       if (run.status !== 'completed' && run.status !== 'no-map') await reconcile(run);
       return reply.code(202).send(store.getTopic(topicId));

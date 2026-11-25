@@ -1,5 +1,5 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export interface TrackerCheckout {
   root: string;
@@ -28,9 +28,11 @@ export function sameCheckout(checkout: TrackerCheckout): boolean {
 const mapPathPattern = /^\.scratch\/[\p{L}\p{N}_-]+\/map\.md$/u;
 export const childNamePattern = /^[0-9]{2,}-[\p{L}\p{N}_-]+\.md$/u;
 
-function markdown(checkout: TrackerCheckout, path: string) {
+export function trackerMarkdown(checkout: TrackerCheckout, path: string) {
   if (!sameCheckout(checkout)) return null;
-  const file = join(checkout.root, path);
+  const file = resolve(checkout.root, path);
+  const scoped = relative(checkout.root, file);
+  if (!scoped || scoped.startsWith('..') || isAbsolute(scoped)) return null;
   try {
     // Reject aliases anywhere in the chain, including junctions and symlinks within the checkout.
     if (realpathSync.native(file) !== file) return null;
@@ -41,7 +43,16 @@ function markdown(checkout: TrackerCheckout, path: string) {
       const actual = fstatSync(fd, { bigint: true });
       if (identity(actual) !== identity(expected) || actual.nlink !== 1n ||
           realpathSync.native(file) !== file || !sameCheckout(checkout)) return null;
-      return { markdown: readFileSync(fd, 'utf8'), identity: identity(actual) };
+      if (actual.size !== expected.size) return null;
+      const bytes = Buffer.alloc(Number(actual.size) + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const read = readSync(fd, bytes, offset, bytes.length - offset, null);
+        if (read === 0) break;
+        offset += read;
+      }
+      if (offset !== Number(actual.size)) return null;
+      return { markdown: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset)), identity: identity(actual) };
     } finally {
       closeSync(fd);
     }
@@ -54,17 +65,17 @@ export function trackerMap(checkout: TrackerCheckout, input: unknown) {
   if (typeof input !== 'string') return null;
   const path = input.replaceAll('\\', '/');
   if (!mapPathPattern.test(path)) return null;
-  const document = markdown(checkout, path);
+  const document = trackerMarkdown(checkout, path);
   const heading = document?.markdown.match(/^# +(.+?)\s*$/m)?.[1];
   if (!heading || !document || !/^Labels:[^\S\r\n]*wayfinder:map[^\S\r\n]*\r?$/m.test(document.markdown)) return null;
   return { ...document, path, heading };
 }
 
 export function trackerSpec(checkout: TrackerCheckout, mapPath: string) {
-  return markdown(checkout, join(dirname(mapPath), 'spec.md'));
+  return trackerMarkdown(checkout, join(dirname(mapPath), 'spec.md'));
 }
 
 export function trackerChild(checkout: TrackerCheckout, mapPath: string, child: unknown) {
   if (typeof child !== 'string' || !childNamePattern.test(child)) return null;
-  return markdown(checkout, join(dirname(mapPath), 'issues', child));
+  return trackerMarkdown(checkout, join(dirname(mapPath), 'issues', child));
 }

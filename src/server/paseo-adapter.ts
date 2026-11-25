@@ -41,7 +41,8 @@ export interface TurnEnded {
 
 export type RunObservation = TurnEnded
   | { status: 'turn-succeeded'; agentId: string; turnId: string }
-  | { status: 'running' | 'awaiting-reply' | 'awaiting-permission' | 'unfinished' };
+  | { status: 'awaiting-reply'; completedBetween?: { startedAt: string; finishedAt: string } }
+  | { status: 'running' | 'awaiting-permission' | 'unfinished' };
 
 export interface RunRecovery {
   successfulTurns(): string[];
@@ -49,6 +50,8 @@ export interface RunRecovery {
 }
 
 export interface PaseoAdapter {
+  /** True only when draft sessions cannot write to disk or use external tracker tools. */
+  readonly supportsIsolatedTicketDrafts?: boolean;
   hostId(): Promise<string>;
   defaultModel(): Promise<string>;
   createWorkspace(intent: WorkspaceIntent): Promise<string>;

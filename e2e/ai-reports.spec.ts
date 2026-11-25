@@ -11,11 +11,17 @@ for (const origin of ['Home', 'Topic']) {
     await page.request.post('/api/topics/' + id + '/tasks', {
       data: { owner: 'ai', text: 'Compare replacement hinges', requestId: randomUUID() },
     });
+    await page.request.post('/api/captures', {
+      data: { text: 'The hinge is 75 mm long', requestId: randomUUID() },
+    });
     const topic = '/topics/' + id;
     await page.goto(topic);
     await page.getByRole('button', { name: 'Run with AI' }).click();
+    await page.getByRole('checkbox', { name: 'The hinge is 75 mm long' }).check();
+    await page.getByRole('button', { name: 'Start AI task' }).click();
     await expect.poll(() => paseo.launches.length).toBe(1);
-    const { id: runId, agentId } = paseo.launches[0];
+    const { id: runId, agentId, context } = paseo.launches[0];
+    expect(context).toContain('The hinge is 75 mm long');
     const browserUrl = 'https://app.paseo.sh/h/local%20pc/agent/' + agentId;
     await expect(page.getByRole('link', { name: 'Open Paseo in browser' })).toHaveAttribute('href', browserUrl);
     await expect(page.getByRole('link', { name: 'Open in Paseo' })).toHaveAttribute(

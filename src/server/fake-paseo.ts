@@ -1,6 +1,7 @@
 import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, TurnEnded, WorkspaceIntent } from './paseo-adapter.ts';
 
 export class FakePaseo implements PaseoAdapter {
+  readonly supportsIsolatedTicketDrafts: boolean = true;
   readonly launches: LaunchIntent[] = [];
   readonly workspaces: WorkspaceIntent[] = [];
   private readonly listeners = new Map<string, (result: RunObservation) => void>();

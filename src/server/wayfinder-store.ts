@@ -57,10 +57,10 @@ export class WayfinderStore {
     `);
   }
 
-  begin(id: string, topicId: string, capture: Capture, checkout: TrackerCheckout, directory?: string, model?: string) {
+  begin(id: string, topicId: string, capture: Capture, checkout: TrackerCheckout, directory?: string, model?: string, workspace?: WorkspaceIntent) {
     const intent = {
       context: JSON.stringify({ capture }),
-      workspace: {
+      workspace: workspace ?? {
         topicId: 'wayfinder:' + id, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
         repository: checkout.root, projectId: null, title: 'Wayfinder exploration',
       },
