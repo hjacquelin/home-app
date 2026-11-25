@@ -13,6 +13,7 @@ import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { WayfinderScreen } from './wayfinder.tsx';
 import { TopicThread } from './topic-thread.tsx';
+import { UsageReviewResultScreen, UsageReviewScreen } from './usage-review.tsx';
 
 interface PageLocation {
   path: string;
@@ -32,6 +33,7 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
           <PageLink href="/library/initiatives" navigate={navigate} className="button preview">Initiatives</PageLink>
         </div>
       </section>
+      <div className="actions"><PageLink href="/usage-review" navigate={navigate} className="button">Review usage</PageLink></div>
       <ReminderControls />
     </>
   );
@@ -300,6 +302,7 @@ export function App() {
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
   const report = /^\/reports\/([^/]+)(\/from-topic)?$/.exec(location.path);
   const wayfinder = /^\/wayfinder\/([^/]+)(?:\/child\/([^/]+))?$/.exec(location.path);
+  const usageReview = /^\/usage-review\/([^/]+)$/.exec(location.path);
   const capture = location.path === '/capture';
   let screen;
   if (capture) {
@@ -311,6 +314,10 @@ export function App() {
     screen = <WayfinderScreen key={wayfinder[0]} id={wayfinder[1]} child={child} />;
   } else if (report) {
     screen = <ReportScreen key={report[0]} id={report[1]} fromTopic={Boolean(report[2])} navigate={navigate} />;
+  } else if (usageReview) {
+    screen = <UsageReviewResultScreen key={usageReview[1]} id={usageReview[1]} navigate={navigate} />;
+  } else if (location.path === '/usage-review') {
+    screen = <UsageReviewScreen navigate={navigate} />;
   } else if (location.path === '/library' || location.path === '/library/initiatives') {
     const section = location.path === '/library' ? 'captures' : 'initiatives';
     screen = <LibraryScreen key={section} navigate={navigate} section={section} />;

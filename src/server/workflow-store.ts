@@ -8,6 +8,7 @@ import { ReminderStore } from './reminder-store.ts';
 import { InitiativeStore } from './initiative-store.ts';
 import { FocusStore } from './focus-store.ts';
 import { ThinkingStore } from './thinking-store.ts';
+import { UsageReviewStore } from './usage-review-store.ts';
 
 import { WayfinderStore } from './wayfinder-store.ts';
 
@@ -20,6 +21,7 @@ export class WorkflowStore {
   readonly ai: AiStore;
   readonly wayfinder: WayfinderStore;
   readonly thinking: ThinkingStore;
+  readonly usageReview: UsageReviewStore;
   readonly reminders: ReminderStore;
   private readonly initiatives: InitiativeStore;
   readonly focus: FocusStore;
@@ -78,6 +80,7 @@ export class WorkflowStore {
     this.reminders = new ReminderStore(this.database);
     this.initiatives = new InitiativeStore(this.database);
     this.focus = new FocusStore(this.database);
+    this.usageReview = new UsageReviewStore(this.database);
   }
 
   startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
@@ -171,25 +174,36 @@ export class WorkflowStore {
   }
 
   addTask(topicId: string, text: string, owner: TaskOwner, requestId: string, createdAt: string): EntrySave | null {
+    return this.transaction(() => this.writeTask(topicId, text, owner, requestId, createdAt));
+  }
+
+  addUsageReviewTasks(tasks: { topicId: string; text: string; requestId: string }[], createdAt: string) {
     return this.transaction(() => {
-      if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
-
-      const existing = this.database.prepare(`
-        SELECT topic_id AS topicId, text, owner FROM tasks WHERE request_id = ?
-      `).get(requestId);
-      if (existing) {
-        if (existing.topicId !== topicId || existing.text !== text || existing.owner !== owner) {
-          return { status: 'conflict' };
-        }
-        return { status: 'replayed', topic: this.getTopic(topicId)! };
+      for (const { topicId, text, requestId } of tasks) {
+        const saved = this.writeTask(topicId, text, 'user', requestId, createdAt);
+        if (!saved || saved.status === 'conflict') throw new Error('Could not create usage review task.');
       }
-
-      this.database.prepare(`
-        INSERT INTO tasks (id, topic_id, text, owner, created_at, request_id)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(randomUUID(), topicId, text, owner, createdAt, requestId);
-      return { status: 'created', topic: this.getTopic(topicId)! };
     });
+  }
+
+  private writeTask(topicId: string, text: string, owner: TaskOwner, requestId: string, createdAt: string): EntrySave | null {
+    if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
+
+    const existing = this.database.prepare(`
+      SELECT topic_id AS topicId, text, owner FROM tasks WHERE request_id = ?
+    `).get(requestId);
+    if (existing) {
+      if (existing.topicId !== topicId || existing.text !== text || existing.owner !== owner) {
+        return { status: 'conflict' };
+      }
+      return { status: 'replayed', topic: this.getTopic(topicId)! };
+    }
+
+    this.database.prepare(`
+      INSERT INTO tasks (id, topic_id, text, owner, created_at, request_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(randomUUID(), topicId, text, owner, createdAt, requestId);
+    return { status: 'created', topic: this.getTopic(topicId)! };
   }
 
   completeTask(topicId: string, taskId: string, completedAt: string): Topic | null {

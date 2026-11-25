@@ -15,8 +15,8 @@ export interface RunIntent {
   agentId: string;
   model: string | null;
   workspaceId: string;
+  purpose?: 'think' | 'usage-review' | 'wayfinder';
   resultPath?: string | null;
-  purpose?: 'think' | 'wayfinder';
 }
 
 export interface LaunchIntent extends Omit<RunIntent, 'model'> {

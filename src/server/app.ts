@@ -9,6 +9,7 @@ import { WorkflowStore } from './workflow-store.ts';
 import { registerInitiatives } from './initiatives.ts';
 import { registerWayfinder } from './wayfinder.ts';
 import { registerThinking } from './thinking.ts';
+import { registerUsageReview } from './usage-review.ts';
 import { workspaceProvisioner } from './paseo-workspace.ts';
 
 interface AppOptions {
@@ -136,11 +137,13 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   const stopAiRuns = registerAiRuns(app, store, now, ai, provisionWorkspace);
   const stopThinking = registerThinking(app, store, now, validRequestId, ai, provisionWorkspace);
   const stopWayfinder = registerWayfinder(app, store, now, validRequestId, ai);
+  const stopUsageReview = registerUsageReview(app, store, now, validRequestId, ai);
   registerInitiatives(app, store, now, repoPath);
   registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
+    stopUsageReview();
     stopThinking();
     await stopWayfinder();
     await stopAiRuns();
@@ -149,7 +152,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child', '/usage-review', '/usage-review/:id']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }
