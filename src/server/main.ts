@@ -31,7 +31,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 try {
-  await app.listen({ host: '127.0.0.1', port: Number(process.env.HOME_PORT ?? 3030) });
+  await app.listen({ host: process.env.HOME_HOST ?? '127.0.0.1', port: Number(process.env.HOME_PORT ?? 3030) });
 } catch (error) {
   app.log.error(error);
   await app.close();
