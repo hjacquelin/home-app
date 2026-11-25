@@ -2,6 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
+import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
 
 interface AppOptions {
@@ -9,6 +10,7 @@ interface AppOptions {
   now?: () => Date;
   assetsPath?: string;
   logger?: boolean;
+  reminders?: ReminderOptions;
 }
 
 interface CaptureBody {
@@ -24,10 +26,9 @@ function validRequestId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 }
 
-export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false }: AppOptions) {
+export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders }: AppOptions) {
   const app = Fastify({ logger });
   const store = new WorkflowStore(databasePath);
-  app.addHook('onClose', () => store.close());
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/')) return;
 
@@ -102,6 +103,12 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     if (!result) return reply.code(404).send({ message: 'Topic not found.' });
     if (result.status === 'conflict') return reply.code(409).send({ message: 'This request already saved a different note.' });
     return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
+  });
+
+  const stopReminders = registerReminders(app, store.reminders, now, reminders);
+  app.addHook('onClose', async () => {
+    await stopReminders();
+    store.close();
   });
 
   if (assetsPath) {

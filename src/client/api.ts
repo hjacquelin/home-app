@@ -1,3 +1,4 @@
+import type { ReminderSettings } from '../domain/reminders.ts';
 import type { Library, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
 async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
@@ -35,3 +36,14 @@ export const saveTopicNote = (id: string, kind: TopicNoteKind, text: string, req
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, text, requestId }),
   });
+
+export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });
+
+export async function setReminderSubscription(endpoint: string | null): Promise<void> {
+  const response = await fetch('/api/reminders', endpoint ? {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  } : { method: 'DELETE' });
+  if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
+}

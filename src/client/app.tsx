@@ -3,6 +3,7 @@ import type { AnchorHTMLAttributes, MouseEvent } from 'react';
 import type { CapturePreview, Topic } from '../domain/workflow.ts';
 import { getLibrary, revisitTopic } from './api.ts';
 import { CaptureForm } from './capture-form.tsx';
+import { ReminderControls } from './reminder-settings.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { TopicThread } from './topic-thread.tsx';
@@ -39,6 +40,7 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
         <h2>Library</h2>
         <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
       </section>
+      <ReminderControls />
     </>
   );
 }

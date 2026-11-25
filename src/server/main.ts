@@ -1,10 +1,12 @@
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
+import { configureWebPush } from './web-push.ts';
 
 const app = createApp({
   databasePath: process.env.HOME_DATABASE_PATH ?? resolve('data', 'home.sqlite'),
   assetsPath: resolve('dist'),
   logger: true,
+  reminders: configureWebPush(process.env),
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
