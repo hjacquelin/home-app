@@ -6,6 +6,7 @@
     "moduleResolution": "NodeNext",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
     "strict": true,
     "noEmit": true,
     "jsx": "react-jsx",
