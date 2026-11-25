@@ -8,6 +8,7 @@ import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
 import { registerInitiatives } from './initiatives.ts';
 import { registerThinking } from './thinking.ts';
+import { registerUsageReview } from './usage-review.ts';
 
 interface AppOptions {
   databasePath: string;
@@ -132,11 +133,13 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   const stopAiRuns = registerAiRuns(app, store, now, ai);
   const stopThinking = registerThinking(app, store, now, validRequestId, ai);
+  const stopUsageReview = registerUsageReview(app, store, now, validRequestId, ai);
   registerInitiatives(app, store, now, repoPath);
   registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
+    stopUsageReview();
     stopThinking();
     await stopAiRuns();
     store.close();
@@ -144,7 +147,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic']) {
+    for (const url of ['/', '/home', '/usage-review', '/usage-review/:id', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }
