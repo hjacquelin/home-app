@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
 import { ReminderStore } from './reminder-store.ts';
+import { FocusStore } from './focus-store.ts';
 
 type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
@@ -12,6 +13,7 @@ type EntrySave =
 export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly reminders: ReminderStore;
+  readonly focus: FocusStore;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
@@ -62,6 +64,7 @@ export class WorkflowStore {
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
     this.reminders = new ReminderStore(this.database);
+    this.focus = new FocusStore(this.database);
   }
 
   saveCapture(text: string, requestId: string, createdAt: string): EntrySave {

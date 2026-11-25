@@ -2,6 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
+import { registerFocus } from './focus.ts';
 import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
 
@@ -124,6 +125,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Task not found.' });
   });
 
+  registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
@@ -132,7 +134,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/topics/:topicId']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

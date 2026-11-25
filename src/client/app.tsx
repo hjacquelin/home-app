@@ -1,81 +1,69 @@
 import { useEffect, useState } from 'react';
-import type { AnchorHTMLAttributes, MouseEvent } from 'react';
-import type { CapturePreview, Topic } from '../domain/workflow.ts';
+import type { Topic, TopicPreview } from '../domain/workflow.ts';
+import { ActiveTopicControl } from './active-topic-control.tsx';
 import { completeTask, getLibrary, revisitTopic } from './api.ts';
 import { CaptureForm } from './capture-form.tsx';
+import { HomeFocus } from './home-focus.tsx';
+import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { TopicThread } from './topic-thread.tsx';
-
-type Navigate = (path: string, savedTopic?: Topic) => void;
 
 interface PageLocation {
   path: string;
   savedTopic?: Topic;
 }
 
-function PageLink({
-  href,
-  navigate,
-  onClick,
-  ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; navigate: Navigate }) {
-  function follow(event: MouseEvent<HTMLAnchorElement>) {
-    onClick?.(event);
-    if (event.defaultPrevented || event.button !== 0 ||
-        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate(href);
-  }
-
-  return <a {...props} href={href} onClick={follow} />;
-}
-
 function HomeScreen({ navigate }: { navigate: Navigate }) {
   return (
     <>
       <h1>Home</h1>
-      <section className="library">
-        <h2>Library</h2>
-        <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
+      <HomeFocus navigate={navigate} />
+      <section className="library" aria-labelledby="library-heading">
+        <h2 id="library-heading">Library</h2>
+        <div className="library-links">
+          <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
+          <PageLink href="/library/initiatives" navigate={navigate} className="button preview">Initiatives</PageLink>
+        </div>
       </section>
       <ReminderControls />
     </>
   );
 }
 
-function LibraryScreen({ navigate }: { navigate: Navigate }) {
-  const [captures, setCaptures] = useState<CapturePreview[] | null>(null);
+function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'captures' | 'initiatives' }) {
+  const [previews, setPreviews] = useState<TopicPreview[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const heading = section === 'captures' ? 'Captures' : 'Initiatives';
 
   useEffect(() => {
     const controller = new AbortController();
     void getLibrary(controller.signal)
-      .then(library => setCaptures(library.captures))
+      .then(library => setPreviews(library[section] ?? []))
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [section]);
 
   return (
     <>
-      <h1>Captures</h1>
-      {failed && <p className="error" role="alert">Home couldn’t load your Captures.</p>}
-      {!failed && !captures && <p role="status">Loading Captures…</p>}
-      {captures?.length === 0 && <p className="muted">No Captures yet.</p>}
-      {captures && captures.length > 0 && (
+      <h1>{heading}</h1>
+      {failed && <p className="error" role="alert">Home couldn’t load your {heading}.</p>}
+      {!failed && !previews && <p role="status">Loading {heading}…</p>}
+      {previews?.length === 0 && <p className="muted">No {heading} yet.</p>}
+      {previews && previews.length > 0 && (
         <ul className="previews">
-          {captures.map(capture => (
-            <li key={capture.topicId}>
+          {previews.map(preview => (
+            <li key={preview.topicId}>
               <PageLink
                 className="button preview"
-                href={'/topics/' + capture.topicId}
+                href={'/topics/' + preview.topicId}
                 navigate={navigate}
               >
-                {capture.title && <strong>{capture.title}</strong>}
-                <span className="wording">{capture.preview}</span>
+                {preview.title && <strong>{preview.title}</strong>}
+                <span className="wording">{preview.preview}</span>
               </PageLink>
             </li>
           ))}
@@ -173,6 +161,7 @@ function TopicScreen({
             <button type="button" disabled={!!completingTask} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
             <button type="button" disabled={!!completingTask} onClick={() => setEditing('capture')}>Add a related Capture</button>
             <button type="button" disabled={!!completingTask} onClick={() => setEditing('task')}>Add a task</button>
+            <ActiveTopicControl topicId={topic.id} />
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
@@ -192,12 +181,12 @@ export function App() {
   }, []);
 
   function navigate(path: string, savedTopic?: Topic) {
-    if (path !== location.path) {
+    if (path !== window.location.pathname + window.location.hash) {
       window.history.pushState(null, '', path);
       window.scrollTo(0, 0);
     }
 
-    setLocation({ path, savedTopic });
+    setLocation({ path: window.location.pathname, savedTopic });
   }
 
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
@@ -207,8 +196,9 @@ export function App() {
     screen = <CaptureForm onSaved={topic => navigate('/topics/' + topic.id, topic)} />;
   } else if (topicId) {
     screen = <TopicScreen key={topicId} id={topicId} savedTopic={location.savedTopic} navigate={navigate} />;
-  } else if (location.path === '/library') {
-    screen = <LibraryScreen navigate={navigate} />;
+  } else if (location.path === '/library' || location.path === '/library/initiatives') {
+    const section = location.path === '/library' ? 'captures' : 'initiatives';
+    screen = <LibraryScreen key={section} navigate={navigate} section={section} />;
   } else {
     screen = <HomeScreen navigate={navigate} />;
   }

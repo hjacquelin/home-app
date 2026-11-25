@@ -30,13 +30,17 @@ export interface Topic {
   thread: ThreadEntry[];
 }
 
-export interface CapturePreview {
+export interface TopicPreview {
   topicId: string;
   title: string | null;
   preview: string;
+}
+
+export interface CapturePreview extends TopicPreview {
   createdAt: string;
 }
 
 export interface Library {
   captures: CapturePreview[];
+  initiatives?: TopicPreview[];
 }

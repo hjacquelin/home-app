@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { ThreadEntry } from '../domain/workflow.ts';
 
 const labels: Record<ThreadEntry['kind'], string> = {
@@ -16,6 +17,13 @@ export function TopicThread({ entries, previousVisit, completingTask, onMarkTask
   completingTask: string | null;
   onMarkTaskDone: (taskId: string) => void;
 }) {
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash.startsWith('#task-')) return;
+    const task = document.getElementById(hash.slice(1));
+    task?.focus();
+  }, []);
+
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
   const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
   const latest = additions.at(-1);
@@ -34,7 +42,12 @@ export function TopicThread({ entries, previousVisit, completingTask, onMarkTask
         <h2>Thread</h2>
         <ol className="timeline">
           {entries.map(entry => (
-            <li key={entry.id} className={entry.kind}>
+            <li
+              key={entry.id}
+              className={entry.kind}
+              id={entry.kind === 'task' ? 'task-' + entry.id : undefined}
+              tabIndex={entry.kind === 'task' ? -1 : undefined}
+            >
               <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
               <strong>{labels[entry.kind]}</strong>
               <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">
