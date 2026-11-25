@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
+import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runAiTask, runTicketDraft } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
@@ -163,13 +163,13 @@ function TopicScreen({
     }
   }
 
-  async function startTask(taskId: string) {
+  async function startTask(taskId?: string) {
     if (busy) return;
-    setStartingTask(taskId);
+    setStartingTask(taskId ?? 'ticket-drafting');
     setLaunchFailed(false);
     setNotice('');
     try {
-      setTopic(await runAiTask(id, taskId));
+      setTopic(await (taskId ? runAiTask(id, taskId) : runTicketDraft(id)));
     } catch {
       setLaunchFailed(true);
     } finally {
@@ -249,6 +249,7 @@ function TopicScreen({
             <button type="button" disabled={busy} onClick={() => setEditing('task')}>Add a task</button>
             {topic.initiative && (
               <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy} approving={approvingSpec} onApproving={setApprovingSpec}
+                onDraft={() => startTask()} draftStarted={topic.thread.some(entry => entry.kind === 'task' && entry.ticketDraft)}
                 onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
             )}
             <ActiveTopicControl topicId={topic.id} />

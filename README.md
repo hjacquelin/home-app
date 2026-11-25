@@ -26,6 +26,12 @@ In a Topic, add an AI-owned task and choose **Run with AI**. Continue any questi
 
 On the paired Pixel, open both **Open in Paseo** and **Open Paseo in browser** and verify they land on the same test session.
 
+## Draft Initiative tickets
+
+Link and approve the Spec in the Initiative, then choose **Draft implementation tickets** and **Run with AI**. Open the Paseo session from the Thread. If the tracker needs setup, complete it in that session. Review the proposed tickets and explicitly approve publication in Paseo. After publication, the Initiative Thread shows the session, report, and links to the published tickets.
+
+Dedicated repos can be configured before the Initiative's first AI run. Set `HOME_INITIATIVE_PROJECTS` to a JSON object keyed by the Initiative's Topic ID (the last part of its Home URL). Each entry takes an absolute `repository` path and an optional Paseo `projectId`. For example, `{"<topic-id>":{"repository":"C:/Projects/Gate","projectId":"<paseo-project-id>"}}`. An Initiative without an entry uses the Home repo and project defaults.
+
 ## Pixel reminders
 
 Run `npx --no-install web-push generate-vapid-keys` once from the PC. Save the generated keys in `data/home-reminders.env` on the PC and use the same pair across restarts. Use your contact email for `HOME_VAPID_SUBJECT`.

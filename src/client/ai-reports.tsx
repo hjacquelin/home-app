@@ -112,6 +112,9 @@ export function ReportScreen({ id, fromTopic, navigate }: {
           <article className="report-body">
             <Markdown skipHtml disallowedElements={['img']}>{report.text}</Markdown>
           </article>
+          {report.tickets?.map(ticket => (
+            <a key={ticket.href} className="button preview" href={ticket.href} target="_blank" rel="noreferrer">{ticket.label}</a>
+          ))}
           <SessionLinks session={report.session} />
         </>
       )}

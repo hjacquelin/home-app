@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from './fixtures.ts';
 
-test('reopens the source and Initiative in both directions and gates drafting on Spec approval', async ({ page }) => {
+test('reopens the source and Initiative in both directions and gates drafting on Spec approval', async ({ page, paseo }) => {
   await page.goto('/capture');
   await page.getByRole('textbox', { name: 'Your thought' }).fill('The gate hinge sticks after rain.');
   await page.getByRole('button', { name: 'Save Capture' }).click();
@@ -43,6 +43,13 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await expect(page.getByRole('button', { name: 'Approve Spec' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
+  await page.getByRole('button', { name: 'Draft implementation tickets' }).click();
+  expect(paseo.launches).toHaveLength(0);
+  await page.getByRole('button', { name: 'Run with AI' }).click();
+  await expect(thread.getByRole('link', { name: 'Open in Paseo' })).toBeVisible();
+  expect(paseo.launches).toMatchObject([{ ticketDraft: { specReference: 'https://example.com/gate-spec' } }]);
+  await page.reload();
+  await expect(thread.getByRole('link', { name: 'Open in Paseo' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   const active = page.getByRole('region', { name: 'Active Topic' });

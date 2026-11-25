@@ -16,6 +16,7 @@ export interface RunIntent {
   model: string | null;
   workspaceId: string;
   resultPath?: string | null;
+  ticketDraft?: { specReference: string; repository: string };
   purpose?: 'think';
 }
 
