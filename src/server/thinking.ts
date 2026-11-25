@@ -48,8 +48,11 @@ export function registerThinking(
       let ready = false;
       const unsubscribe = await paseo.observe(launch, observation => {
         try {
-          if (observation.status !== 'turn-ended') {
-            thinking.setStatus(run.id, observation.status);
+          const { status } = observation;
+          if (status !== 'turn-ended') {
+            if (status === 'running' || status === 'awaiting-reply' || status === 'awaiting-permission' || status === 'unfinished') {
+              thinking.setStatus(run.id, status);
+            }
             return;
           }
           if (observation.agentId !== run.agentId || !observation.turnId) return;
