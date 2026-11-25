@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
 import type { LaunchIntent, RunObservation } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
-import { sameCheckout, trackerCheckout, trackerChild, trackerMap } from './wayfinder-tracker.ts';
+import { sameCheckout, trackerCheckout, trackerChild, trackerMap, trackerSpec } from './wayfinder-tracker.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerWayfinder(
@@ -152,7 +152,7 @@ export function registerWayfinder(
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { child?: string } }>('/api/wayfinder/:id/document', (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { child?: string; spec?: string } }>('/api/wayfinder/:id/document', (request, reply) => {
     const run = runs.run(request.params.id);
     if (!run) return reply.code(404).send({ message: 'Wayfinder exploration not found.' });
     const captureUrl = '/topics/' + run.topicId + '#capture-' + run.sourceCaptureId;
@@ -160,10 +160,14 @@ export function registerWayfinder(
     if (!map || map.identity !== run.map?.identity) {
       return reply.code(404).send({ message: 'The Wayfinder map is unavailable.', captureUrl, canRelink: true });
     }
-    const { child } = request.query;
-    const document = child === undefined ? map : trackerChild(run.checkout, map.path, child);
-    if (!document) return reply.code(404).send({ message: 'The Wayfinder child ticket is unavailable.', captureUrl });
-    return { markdown: document.markdown, captureUrl };
+    const { child, spec } = request.query;
+    const linkedSpec = child === undefined ? trackerSpec(run.checkout, map.path) : null;
+    const document = spec === '1' ? linkedSpec : child === undefined ? map : trackerChild(run.checkout, map.path, child);
+    if (!document) return reply.code(404).send({
+      message: spec === '1' ? 'The Spec is unavailable.' : 'The Wayfinder child ticket is unavailable.',
+      captureUrl,
+    });
+    return { markdown: document.markdown, captureUrl, hasSpec: Boolean(linkedSpec) };
   });
 
   app.post<{ Params: { id: string }; Body: { path?: unknown } }>('/api/wayfinder/:id/relink', (request, reply) => {

@@ -153,7 +153,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child', '/usage-review', '/usage-review/:id']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child', '/wayfinder/:id/spec', '/usage-review', '/usage-review/:id']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

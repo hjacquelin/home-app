@@ -302,7 +302,7 @@ export function App() {
 
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
   const report = /^\/reports\/([^/]+)(\/from-topic)?$/.exec(location.path);
-  const wayfinder = /^\/wayfinder\/([^/]+)(?:\/child\/([^/]+))?$/.exec(location.path);
+  const wayfinder = /^\/wayfinder\/([^/]+)(?:\/(spec)|\/child\/([^/]+))?$/.exec(location.path);
   const usageReview = /^\/usage-review\/([^/]+)$/.exec(location.path);
   const capture = location.path === '/capture';
   let screen;
@@ -311,8 +311,8 @@ export function App() {
   } else if (topicId) {
     screen = <TopicScreen key={topicId} id={topicId} savedTopic={location.savedTopic} navigate={navigate} />;
   } else if (wayfinder) {
-    const child = wayfinder[2] ? new URLSearchParams('child=' + wayfinder[2]).get('child') ?? undefined : undefined;
-    screen = <WayfinderScreen key={wayfinder[0]} id={wayfinder[1]} child={child} />;
+    const child = wayfinder[3] ? new URLSearchParams('child=' + wayfinder[3]).get('child') ?? undefined : undefined;
+    screen = <WayfinderScreen key={wayfinder[0]} id={wayfinder[1]} child={child} spec={Boolean(wayfinder[2])} />;
   } else if (report) {
     screen = <ReportScreen key={report[0]} id={report[1]} fromTopic={Boolean(report[2])} navigate={navigate} />;
   } else if (usageReview) {

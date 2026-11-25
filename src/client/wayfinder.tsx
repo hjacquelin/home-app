@@ -21,7 +21,7 @@ export function WayfinderSession({ run }: { run: WayfinderRun }) {
 
 type DocumentResult = WayfinderDocument | { message: string; captureUrl?: string; canRelink?: boolean };
 
-export function WayfinderScreen({ id, child }: { id: string; child?: string }) {
+export function WayfinderScreen({ id, child, spec }: { id: string; child?: string; spec: boolean }) {
   const [document, setDocument] = useState<DocumentResult | null>(null);
   const [path, setPath] = useState('');
   const [saving, setSaving] = useState(false);
@@ -31,14 +31,14 @@ export function WayfinderScreen({ id, child }: { id: string; child?: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(api + '/document' + (child ? '?child=' + encodeURIComponent(child) : ''), { signal: controller.signal })
+    fetch(api + '/document' + (spec ? '?spec=1' : child ? '?child=' + encodeURIComponent(child) : ''), { signal: controller.signal })
       .then(response => response.json())
       .then(setDocument)
       .catch(() => {
         if (!controller.signal.aborted) setDocument({ message: 'Home couldn’t load this Wayfinder document.' });
       });
     return () => controller.abort();
-  }, [api, child]);
+  }, [api, child, spec]);
 
   async function relink(event: FormEvent) {
     event.preventDefault();
@@ -63,7 +63,8 @@ export function WayfinderScreen({ id, child }: { id: string; child?: string }) {
 
   function trackerLink(href: string): string | null {
     if (href.startsWith('#')) return href;
-    if (child && href === '../map.md') return mapUrl;
+    if ((child && href === '../map.md') || (spec && href === 'map.md')) return mapUrl;
+    if (!child && !spec && href === 'spec.md') return mapUrl + '/spec';
     const ticket = /^(?:\.\/)?issues\/([0-9]{2,}-[\p{L}\p{N}_-]+\.md)$/u.exec(href)?.[1] ??
       (child ? /^(?:\.\/)?([0-9]{2,}-[\p{L}\p{N}_-]+\.md)$/u.exec(href)?.[1] : undefined);
     return ticket ? mapUrl + '/child/' + encodeURIComponent(ticket) : null;
@@ -73,7 +74,10 @@ export function WayfinderScreen({ id, child }: { id: string; child?: string }) {
   return (
     <>
       {document.captureUrl && <a href={document.captureUrl}>Source Capture</a>}
-      {child && <p><a href={mapUrl}>Wayfinder map</a></p>}
+      {(child || spec) && <p><a href={mapUrl}>Wayfinder map</a></p>}
+      {!child && !spec && 'markdown' in document && document.hasSpec && (
+        <p><a href={mapUrl + '/spec'}>Open Spec</a></p>
+      )}
       {'markdown' in document ? (
         <article className="report">
           <Markdown skipHtml disallowedElements={['img']} components={{

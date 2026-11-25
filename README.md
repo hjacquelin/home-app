@@ -18,6 +18,19 @@ On the PC's configured tailnet, check that its policy permits the intended Pixel
 
 On the Pixel, open the HTTPS address in Chrome and install Home from the browser menu. Open Home from its icon and confirm it starts on a blank Capture. Use Gboard's microphone in **Your thought**, save a fragment, and check that the Topic shows the original wording. Open **Home**, then **Captures** under **Library**, and verify the fragment opens again.
 
+## Back up and restore SQLite
+
+Take a consistent snapshot with Node's SQLite Online Backup API while Home is running. Supply the database path that Home actually uses. The default is shown here.
+
+```powershell
+node src/server/database-copy.ts backup data/home.sqlite backups/home-2026-11-25.sqlite
+node src/server/database-copy.ts restore backups/home-2026-11-25.sqlite data/home-restored.sqlite
+```
+
+Use a fresh destination on a local volume that supports hard links (for example, NTFS). Each command checks SQLite integrity before publishing the destination and refuses an existing destination or SQLite sidecar. Keep a copy of the completed backup off the PC in private storage. Keep the tracker checkout and Paseo configuration available separately. The snapshot preserves their references, and opening those links still requires the referenced files and sessions.
+
+For a restore drill, start Home on the restored file on a separate port and open the expected Capture, map, Spec, Initiative, report, and ticket links. Use an isolated test setup if the database contains active Paseo work or push subscriptions because starting Home can resume that work. To switch the regular service to a verified restore, stop it, set `HOME_DATABASE_PATH` to the restored file, and restart. Keep the previous database at its original path so you can switch back.
+
 ## AI tasks in Paseo
 
 Home connects to the local Paseo daemon at `ws://127.0.0.1:6767/ws` and creates one Paseo workspace per Topic on first AI use. The repo defaults to the directory where Home runs. Set `HOME_PASEO_ENDPOINT` and `HOME_REPO_PATH` to override those defaults. Set `HOME_PASEO_PROJECT_ID` to choose a Paseo project explicitly, or let Paseo infer it from the repo. Set `HOME_PASEO_CODEX_MODEL` to override the daemon’s default Codex model.
@@ -28,7 +41,7 @@ On the paired Pixel, open both **Open in Paseo** and **Open Paseo in browser** a
 
 ## Wayfinder exploration
 
-Choose **Explore with Wayfinder** on a Capture and continue the interview in Paseo. Home saves a named map link in the Thread when Wayfinder returns its reference. Open the map there to read it and follow its child tickets. If the reference is unavailable, use **Link a Wayfinder map** and enter its exact tracker-relative path.
+Choose **Explore with Wayfinder** on a Capture and continue the interview in Paseo. Home saves a named map link in the Thread when Wayfinder returns its reference. Open the map there to read it and follow its child tickets. When the exploration folder contains a spec.md, choose **Open Spec** from the map. If the reference is unavailable, use **Link a Wayfinder map** and enter its exact tracker-relative path.
 
 Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the same repo as `HOME_REPO_PATH` by default. Use the persistent checkout where the tracker Markdown lives.
 
@@ -59,6 +72,19 @@ node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const d
 ```
 
 Restart Home with the test database and the same key pair. Confirm one generic Home notification appears on the locked phone and tap it to open Home. Restart the service again and check for duplicate delivery. Disable reminders in the test app before switching back to the normal database.
+
+## Personal workflow dogfood check
+
+Playwright uses a disposable tracker, SQLite files, and a fake Paseo adapter. To use the original Wayfinder map, decision ticket, and Spec in the fixture, set `HOME_DOGFOOD_EXPLORATION_PATH` to the folder that contains those files.
+
+```powershell
+$env:HOME_DOGFOOD_EXPLORATION_PATH = 'C:/Projects/Home/.scratch/personal-workflow'
+npm run test:e2e -- e2e/personal-workflow.spec.ts
+```
+
+The ticket 13 run in desktop Chrome with the Pixel 7 viewport used copies of those original documents and a synthetic Capture. It verified that Library → Captures leads to the saved wording, map, decision ticket, and Spec. Library → Initiatives leads to the linked work, report, Paseo session reference, and separate fixture implementation ticket. An online backup taken before clearing Active restored the earlier Active selection and the same workflow records and links.
+
+The physical Pixel checks are pending. After time away, start from Home with a short cue. Record where you look first, whether and when you switch Library sections, and which links help you get back to the exploration or implementation. The automated journey follows a scripted route and supplies no observations about how you return after time away.
 
 ## Tests
 

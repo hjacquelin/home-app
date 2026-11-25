@@ -60,6 +60,10 @@ export function trackerMap(checkout: TrackerCheckout, input: unknown) {
   return { ...document, path, heading };
 }
 
+export function trackerSpec(checkout: TrackerCheckout, mapPath: string) {
+  return markdown(checkout, join(dirname(mapPath), 'spec.md'));
+}
+
 export function trackerChild(checkout: TrackerCheckout, mapPath: string, child: unknown) {
   if (typeof child !== 'string' || !childNamePattern.test(child)) return null;
   return markdown(checkout, join(dirname(mapPath), 'issues', child));
