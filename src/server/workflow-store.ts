@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
 import { ReminderStore } from './reminder-store.ts';
+import { InitiativeStore } from './initiative-store.ts';
 
 type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
@@ -12,6 +13,7 @@ type EntrySave =
 export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly reminders: ReminderStore;
+  private readonly initiatives: InitiativeStore;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
@@ -62,6 +64,32 @@ export class WorkflowStore {
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
     this.reminders = new ReminderStore(this.database);
+    this.initiatives = new InitiativeStore(this.database);
+  }
+
+  startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
+    return this.transaction(() => {
+      const result = this.initiatives.start(topicId, captureId, title, summary, specReference, createdAt);
+      return result && { created: result.created, topic: this.getTopic(result.id)! };
+    });
+  }
+
+  linkInitiativeSpec(topicId: string, reference: string, now: string) {
+    return this.transaction(() => {
+      const status = this.initiatives.linkSpec(topicId, reference, now);
+      return { status, topic: status === 'saved' ? this.getTopic(topicId)! : null };
+    });
+  }
+
+  approveInitiativeSpec(topicId: string, now: string) {
+    return this.transaction(() => {
+      const status = this.initiatives.approveSpec(topicId, now);
+      return { status, topic: status === 'saved' ? this.getTopic(topicId)! : null };
+    });
+  }
+
+  getInitiative(topicId: string) {
+    return this.initiatives.get(topicId);
   }
 
   saveCapture(text: string, requestId: string, createdAt: string): EntrySave {
@@ -173,7 +201,7 @@ export class WorkflowStore {
         SELECT MAX(visited_at) FROM topic_revisits WHERE topic_id = topics.id
       ) AS lastRevisitedAt
       FROM topics WHERE id = ?
-    `).get(id) as Omit<Topic, 'captures' | 'thread'> | undefined;
+    `).get(id) as Omit<Topic, 'captures' | 'thread' | 'initiative'> | undefined;
     if (!topic) return null;
 
     const notes = this.database.prepare(`
@@ -194,11 +222,11 @@ export class WorkflowStore {
         CASE WHEN completed_at IS NULL THEN 'open' ELSE 'done' END AS status
       FROM tasks WHERE topic_id = ? ORDER BY created_at, rowid
     `).all(id) as unknown as Task[];
-    const thread = [...notes, ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const thread = [...notes, ...this.initiatives.entries(id), ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
-    return { ...topic, captures, thread };
+    return { ...topic, captures, thread, initiative: this.initiatives.get(id) };
   }
 
   getLibrary(): Library {
@@ -207,7 +235,7 @@ export class WorkflowStore {
       FROM captures JOIN topics ON topics.id = captures.topic_id
       WHERE is_original = 1 ORDER BY created_at DESC, captures.rowid DESC
     `).all() as unknown as CapturePreview[];
-    return { captures };
+    return { captures, initiatives: this.initiatives.previews() };
   }
 
   recordTopicRevisit(topicId: string, visitedAt: string): boolean {

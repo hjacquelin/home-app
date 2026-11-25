@@ -20,7 +20,28 @@ export interface Task extends Capture {
   completedAt: string | null;
 }
 
-export type ThreadEntry = ThreadNote | Task;
+export interface InitiativeSpec {
+  reference: string;
+  approvedAt: string | null;
+}
+
+export interface Initiative {
+  sourceTopicId: string;
+  sourceCaptureId: string;
+  summary: string;
+  createdAt: string;
+  spec: InitiativeSpec | null;
+}
+
+export interface InitiativeEvent extends Capture {
+  kind: 'initiative-started' | 'initiative-linked' | 'spec-linked';
+  initiativeTopicId: string;
+  sourceTopicId: string;
+  sourceCaptureId: string;
+  specReference: string | null;
+}
+
+export type ThreadEntry = ThreadNote | Task | InitiativeEvent;
 
 export interface Topic {
   id: string;
@@ -28,6 +49,7 @@ export interface Topic {
   lastRevisitedAt: string | null;
   captures: Capture[];
   thread: ThreadEntry[];
+  initiative: Initiative | null;
 }
 
 export interface CapturePreview {
@@ -39,4 +61,5 @@ export interface CapturePreview {
 
 export interface Library {
   captures: CapturePreview[];
+  initiatives: CapturePreview[];
 }

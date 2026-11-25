@@ -4,6 +4,7 @@ import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
 import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
+import { registerInitiatives } from './initiatives.ts';
 
 interface AppOptions {
   databasePath: string;
@@ -11,6 +12,7 @@ interface AppOptions {
   assetsPath?: string;
   logger?: boolean;
   reminders?: ReminderOptions;
+  repoPath?: string;
 }
 
 interface CaptureBody {
@@ -26,7 +28,7 @@ function validRequestId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 }
 
-export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders }: AppOptions) {
+export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders, repoPath = process.cwd() }: AppOptions) {
   const app = Fastify({ logger });
   const store = new WorkflowStore(databasePath);
   app.addHook('onRequest', async (request, reply) => {
@@ -124,6 +126,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Task not found.' });
   });
 
+  registerInitiatives(app, store, now, repoPath);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
@@ -132,7 +135,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/topics/:topicId']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

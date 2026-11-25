@@ -49,6 +49,23 @@ export const completeTask = (topicId: string, taskId: string) =>
     method: 'POST',
   });
 
+export const startInitiative = (topicId: string, captureId: string, title: string, summary: string, specReference: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/initiative`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, summary, specReference }),
+  });
+
+export const linkInitiativeSpec = (topicId: string, reference: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/spec`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reference }),
+  });
+
+export const approveInitiativeSpec = (topicId: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/spec/approve`, { method: 'POST' });
+
 export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });
 
 export async function setReminderSubscription(endpoint: string | null): Promise<void> {

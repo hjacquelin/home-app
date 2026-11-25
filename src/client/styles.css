@@ -77,6 +77,8 @@ input, select, textarea {
 
 textarea { min-height: 140px; resize: vertical; }
 label[for="task-owner"] { margin-top: 12px; }
+.initiative-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.initiative-fields label:not(:first-child) { margin-top: 12px; }
 
 .topic-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .topic-heading h1 { min-width: 0; }

@@ -44,6 +44,7 @@ describe('Capture inbox', () => {
     const reopened = openApp(databasePath);
     const library = await reopened.inject('/api/library');
     expect(library.json()).toEqual({
+      initiatives: [],
       captures: [expect.objectContaining({ topicId: topic.id, preview: original })],
     });
     expect((await reopened.inject('/api/topics/' + topic.id)).json()).toEqual(topic);
