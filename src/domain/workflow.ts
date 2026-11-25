@@ -52,10 +52,13 @@ export interface Topic {
   initiative: Initiative | null;
 }
 
-export interface CapturePreview {
+export interface TopicPreview {
   topicId: string;
   title: string | null;
   preview: string;
+}
+
+export interface CapturePreview extends TopicPreview {
   createdAt: string;
 }
 

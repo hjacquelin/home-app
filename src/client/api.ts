@@ -1,3 +1,4 @@
+import type { Focus } from '../domain/focus.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
 import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
@@ -8,6 +9,16 @@ async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/library', { signal });
+
+export const getFocus = (signal: AbortSignal) => readJson<Focus>('/api/focus', { signal });
+
+export const getActiveTopic = (signal: AbortSignal) =>
+  readJson<{ activeTopicId: string | null }>('/api/active-topic', { signal });
+
+export const setTopicActive = (id: string, active: boolean) =>
+  readJson<{ activeTopicId: string | null }>('/api/topics/' + encodeURIComponent(id) + '/active', {
+    method: active ? 'PUT' : 'DELETE',
+  });
 
 export const revisitTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id) + '/revisit', {

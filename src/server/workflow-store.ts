@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
 import { ReminderStore } from './reminder-store.ts';
 import { InitiativeStore } from './initiative-store.ts';
+import { FocusStore } from './focus-store.ts';
 
 type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
@@ -14,6 +15,7 @@ export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly reminders: ReminderStore;
   private readonly initiatives: InitiativeStore;
+  readonly focus: FocusStore;
 
   constructor(databasePath: string) {
     if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
@@ -65,6 +67,7 @@ export class WorkflowStore {
     `);
     this.reminders = new ReminderStore(this.database);
     this.initiatives = new InitiativeStore(this.database);
+    this.focus = new FocusStore(this.database);
   }
 
   startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {

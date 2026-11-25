@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import type { ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
+import { PageLink, type Navigate } from './page-link.tsx';
 
 const labels: Record<ThreadEntry['kind'], string> = {
   'original-capture': 'Original Capture',
@@ -14,14 +16,30 @@ const labels: Record<ThreadEntry['kind'], string> = {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function TopicThread({ entries, previousVisit, completingTask, busy, onMarkTaskDone, onStartInitiative }: {
+function entryAnchor(entry: ThreadEntry): string | undefined {
+  switch (entry.kind) {
+    case 'task': return 'task-' + entry.id;
+    case 'original-capture':
+    case 'capture': return 'capture-' + entry.id;
+  }
+}
+
+export function TopicThread({ entries, previousVisit, completingTask, busy, navigate, onMarkTaskDone, onStartInitiative }: {
   entries: ThreadEntry[];
   previousVisit: string | null;
   completingTask: string | null;
   busy: boolean;
+  navigate: Navigate;
   onMarkTaskDone: (taskId: string) => void;
   onStartInitiative: (captureId: string) => void;
 }) {
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#task-') || hash.startsWith('#capture-')) {
+      document.getElementById(hash.slice(1))?.focus();
+    }
+  }, []);
+
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
   const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
   const latest = additions.at(-1);
@@ -41,7 +59,12 @@ export function TopicThread({ entries, previousVisit, completingTask, busy, onMa
         <h2>Thread</h2>
         <ol className="timeline">
           {entries.map(entry => (
-            <li key={entry.id} id={entry.kind === 'original-capture' || entry.kind === 'capture' ? 'capture-' + entry.id : undefined} className={entry.kind}>
+            <li
+              key={entry.id}
+              className={entry.kind}
+              id={entryAnchor(entry)}
+              tabIndex={entryAnchor(entry) ? -1 : undefined}
+            >
               <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
               <strong>{labels[entry.kind]}</strong>
               {entry.kind !== 'initiative-linked' && (
@@ -56,10 +79,10 @@ export function TopicThread({ entries, previousVisit, completingTask, busy, onMa
               {(entry.kind === 'initiative-started' || entry.kind === 'initiative-linked' || entry.kind === 'spec-linked') && (
                 <div className="actions">
                   {entry.kind === 'initiative-started' && (
-                    <a className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`}>Source Capture</a>
+                    <PageLink className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`} navigate={navigate}>Source Capture</PageLink>
                   )}
                   {entry.kind === 'initiative-linked' && (
-                    <a className="button" href={'/topics/' + entry.initiativeTopicId}>{entry.text}</a>
+                    <PageLink className="button" href={'/topics/' + entry.initiativeTopicId} navigate={navigate}>{entry.text}</PageLink>
                   )}
                   {entry.specReference && <SpecLink topicId={entry.initiativeTopicId} reference={entry.specReference} />}
                 </div>

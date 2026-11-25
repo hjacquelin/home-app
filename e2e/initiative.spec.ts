@@ -41,8 +41,13 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await page.reload();
   await expect(page.getByRole('button', { name: 'Draft implementation tickets' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve Spec' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Make Active' }).click();
+  await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
+  const active = page.getByRole('region', { name: 'Active Topic' });
+  await expect(active.getByRole('link', { name: 'Repair the gate' })).toBeVisible();
+  await expect(active.getByRole('link', { name: /Measure the hinge/ })).toBeVisible();
   await page.getByRole('link', { name: 'Initiatives' }).click();
   await expect(page.getByRole('link', { name: /Repair the gate/ })).toContainText('Replace the hinge and leave room for rain.');
   await page.getByRole('link', { name: 'Home', exact: true }).click();

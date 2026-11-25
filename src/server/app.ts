@@ -2,6 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
+import { registerFocus } from './focus.ts';
 import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
 import { registerInitiatives } from './initiatives.ts';
@@ -127,6 +128,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   });
 
   registerInitiatives(app, store, now, repoPath);
+  registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();

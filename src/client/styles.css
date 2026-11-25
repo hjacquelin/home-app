@@ -98,7 +98,29 @@ label[for="task-owner"] { margin-top: 12px; }
 
 .notice { background: #e6f1eb; color: #185944; }
 .error { margin-top: 12px; background: #fff0eb; color: #8b2b21; }
+.active-topic {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #e6f1eb;
+}
+.active-topic p { margin: 0; }
+.active-topic h2 { margin: 0; }
+.active-topic h2 a, .unfinished-work h2 a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: #184c3c;
+  overflow-wrap: anywhere;
+  text-underline-offset: 4px;
+}
+.active-topic .preview .muted { display: block; font-size: .85rem; }
+.unfinished-work { margin: 16px 0; }
+.unfinished-work summary { min-height: 44px; align-content: center; cursor: pointer; }
+.unfinished-work section { padding: 0 0 8px 12px; border-left: 2px solid #d9e2de; }
+.unfinished-work h2 { margin: 0; }
 .library { border-top: 1px solid #d9e2de; padding-top: 4px; }
+.library-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .previews { padding: 0; margin: 0; list-style: none; }
 .preview { display: block; width: 100%; margin: 7px 0; }
 .preview strong { display: block; }
