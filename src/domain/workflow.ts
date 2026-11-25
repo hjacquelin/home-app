@@ -4,11 +4,18 @@ export interface Capture {
   createdAt: string;
 }
 
+export type TopicNoteKind = 'reflection' | 'takeaway';
+
+export interface ThreadEntry extends Capture {
+  kind: 'original-capture' | 'capture' | TopicNoteKind;
+}
+
 export interface Topic {
   id: string;
   title: string | null;
   lastRevisitedAt: string | null;
   captures: Capture[];
+  thread: ThreadEntry[];
 }
 
 export interface CapturePreview {

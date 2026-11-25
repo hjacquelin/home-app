@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Capture, CapturePreview, Library, Topic } from '../domain/workflow.ts';
+import type { CapturePreview, Library, ThreadEntry, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
-type CaptureSave =
+type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
   | { status: 'conflict' };
 
@@ -36,15 +36,24 @@ export class WorkflowStore {
         visited_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS topic_revisits_by_topic ON topic_revisits(topic_id, visited_at);
+      CREATE TABLE IF NOT EXISTS topic_thread_entries (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL REFERENCES topics(id),
+        kind TEXT NOT NULL CHECK (kind IN ('capture', 'reflection', 'takeaway')),
+        created_at TEXT NOT NULL,
+        capture_id TEXT UNIQUE REFERENCES captures(id),
+        text TEXT,
+        request_id TEXT UNIQUE,
+        CHECK ((kind = 'capture' AND capture_id IS NOT NULL AND text IS NULL AND request_id IS NULL)
+          OR (kind <> 'capture' AND capture_id IS NULL AND text IS NOT NULL AND request_id IS NOT NULL))
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS thread_entries_by_topic ON topic_thread_entries(topic_id, created_at);
     `);
   }
 
-  saveCapture(text: string, requestId: string, createdAt: string): CaptureSave {
+  saveCapture(text: string, requestId: string, createdAt: string): EntrySave {
     return this.transaction(() => {
-      const existing = this.database.prepare(`
-        SELECT topic_id AS topicId, text, is_original AS isOriginal
-        FROM captures WHERE request_id = ?
-      `).get(requestId);
+      const existing = this.findCaptureRequest(requestId);
       if (existing) {
         if (existing.text !== text || existing.isOriginal !== 1) return { status: 'conflict' };
         return { status: 'replayed', topic: this.getTopic(String(existing.topicId))! };
@@ -52,11 +61,58 @@ export class WorkflowStore {
 
       const topicId = randomUUID();
       this.database.prepare('INSERT INTO topics (id) VALUES (?)').run(topicId);
-      this.database.prepare(`
-        INSERT INTO captures (id, topic_id, text, created_at, request_id, is_original)
-        VALUES (?, ?, ?, ?, ?, 1)
-      `).run(randomUUID(), topicId, text, createdAt, requestId);
+      this.insertCapture(topicId, text, requestId, createdAt, true);
       return { status: 'created', topic: this.getTopic(topicId)! };
+    });
+  }
+
+  saveRelatedCapture(topicId: string, text: string, requestId: string, createdAt: string): EntrySave | null {
+    return this.transaction(() => {
+      if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
+
+      const existing = this.findCaptureRequest(requestId);
+      if (existing) {
+        if (existing.text !== text || existing.topicId !== topicId || existing.isOriginal !== 0) {
+          return { status: 'conflict' };
+        }
+        return { status: 'replayed', topic: this.getTopic(topicId)! };
+      }
+
+      const id = this.insertCapture(topicId, text, requestId, createdAt, false);
+      this.database.prepare(`
+        INSERT INTO topic_thread_entries (id, topic_id, kind, created_at, capture_id)
+        VALUES (?, ?, 'capture', ?, ?)
+      `).run(id, topicId, createdAt, id);
+      return { status: 'created', topic: this.getTopic(topicId)! };
+    });
+  }
+
+  addTopicNote(topicId: string, kind: TopicNoteKind, text: string, requestId: string, createdAt: string): EntrySave | null {
+    return this.transaction(() => {
+      if (!this.database.prepare('SELECT id FROM topics WHERE id = ?').get(topicId)) return null;
+
+      const existing = this.database.prepare(`
+        SELECT topic_id AS topicId, kind, text FROM topic_thread_entries WHERE request_id = ?
+      `).get(requestId);
+      if (existing) {
+        if (existing.topicId !== topicId || existing.kind !== kind || existing.text !== text) {
+          return { status: 'conflict' };
+        }
+        return { status: 'replayed', topic: this.getTopic(topicId)! };
+      }
+
+      this.database.prepare(`
+        INSERT INTO topic_thread_entries (id, topic_id, kind, text, created_at, request_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), topicId, kind, text, createdAt, requestId);
+      return { status: 'created', topic: this.getTopic(topicId)! };
+    });
+  }
+
+  renameTopic(id: string, title: string): Topic | null {
+    return this.transaction(() => {
+      this.database.prepare('UPDATE topics SET title = ? WHERE id = ?').run(title, id);
+      return this.getTopic(id);
     });
   }
 
@@ -66,14 +122,26 @@ export class WorkflowStore {
         SELECT MAX(visited_at) FROM topic_revisits WHERE topic_id = topics.id
       ) AS lastRevisitedAt
       FROM topics WHERE id = ?
-    `).get(id) as Omit<Topic, 'captures'> | undefined;
+    `).get(id) as Omit<Topic, 'captures' | 'thread'> | undefined;
     if (!topic) return null;
 
-    const captures = this.database.prepare(`
-      SELECT id, text, created_at AS createdAt
-      FROM captures WHERE topic_id = ? ORDER BY created_at, rowid
-    `).all(id) as unknown as Capture[];
-    return { ...topic, captures };
+    const thread = this.database.prepare(`
+      SELECT id, text, createdAt, kind FROM (
+        SELECT captures.id, captures.text, captures.created_at AS createdAt,
+          CASE captures.is_original WHEN 1 THEN 'original-capture' ELSE 'capture' END AS kind,
+          topic_thread_entries.rowid AS entry_order, captures.rowid AS capture_order
+        FROM captures
+        LEFT JOIN topic_thread_entries ON topic_thread_entries.capture_id = captures.id
+        WHERE captures.topic_id = ?
+        UNION ALL
+        SELECT id, text, created_at, kind, rowid, NULL
+        FROM topic_thread_entries WHERE topic_id = ? AND kind <> 'capture'
+      ) ORDER BY createdAt, entry_order, capture_order
+    `).all(id, id) as unknown as ThreadEntry[];
+    const captures = thread
+      .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
+      .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
+    return { ...topic, captures, thread };
   }
 
   getLibrary(): Library {
@@ -93,8 +161,32 @@ export class WorkflowStore {
     return result.changes > 0;
   }
 
+  revisitTopic(id: string, visitedAt: string): Topic | null {
+    return this.transaction(() => {
+      const topic = this.getTopic(id);
+      if (topic) this.recordTopicRevisit(id, visitedAt);
+      return topic;
+    });
+  }
+
   close(): void {
     this.database.close();
+  }
+
+  private findCaptureRequest(requestId: string) {
+    return this.database.prepare(`
+      SELECT topic_id AS topicId, text, is_original AS isOriginal
+      FROM captures WHERE request_id = ?
+    `).get(requestId);
+  }
+
+  private insertCapture(topicId: string, text: string, requestId: string, createdAt: string, original: boolean) {
+    const id = randomUUID();
+    this.database.prepare(`
+      INSERT INTO captures (id, topic_id, text, created_at, request_id, is_original)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, topicId, text, createdAt, requestId, Number(original));
+    return id;
   }
 
   private transaction<T>(write: () => T): T {

@@ -1,5 +1,6 @@
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
 import { WorkflowStore } from './workflow-store.ts';
 
@@ -8,6 +9,19 @@ interface AppOptions {
   now?: () => Date;
   assetsPath?: string;
   logger?: boolean;
+}
+
+interface CaptureBody {
+  text?: unknown;
+  requestId?: unknown;
+}
+
+interface TopicParams {
+  topicId: string;
+}
+
+function validRequestId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 }
 
 export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false }: AppOptions) {
@@ -24,21 +38,29 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     }
   });
 
-  app.post<{ Body: { text?: unknown; requestId?: unknown } }>('/api/captures', (request, reply) => {
-    const text = captureText(request.body?.text);
-    const requestId = request.body?.requestId;
+  function saveCapture(body: CaptureBody | undefined, reply: FastifyReply, topicId?: string) {
+    const text = captureText(body?.text);
+    const requestId = body?.requestId;
     if (!text) return reply.code(400).send({ message: 'Enter a thought to save.' });
-    if (typeof requestId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId)) {
+    if (!validRequestId(requestId)) {
       return reply.code(400).send({ message: 'Capture request ID is invalid.' });
     }
 
-    const result = store.saveCapture(text, requestId, now().toISOString());
+    const createdAt = now().toISOString();
+    const result = topicId === undefined
+      ? store.saveCapture(text, requestId, createdAt)
+      : store.saveRelatedCapture(topicId, text, requestId, createdAt);
+    if (!result) return reply.code(404).send({ message: 'Topic not found.' });
     if (result.status === 'conflict') {
       return reply.code(409).send({ message: 'This request already saved a different Capture.' });
     }
 
     return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
-  });
+  }
+
+  app.post<{ Body: CaptureBody }>('/api/captures', (request, reply) => saveCapture(request.body, reply));
+  app.post<{ Params: TopicParams; Body: CaptureBody }>('/api/topics/:topicId/captures', (request, reply) =>
+    saveCapture(request.body, reply, request.params.topicId));
 
   app.get('/api/library', () => store.getLibrary());
 
@@ -47,12 +69,39 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Topic not found.' });
   });
 
+  app.patch<{ Params: TopicParams; Body: { title?: unknown } }>('/api/topics/:topicId', (request, reply) => {
+    const title = captureText(request.body?.title)?.trim();
+    if (!title) return reply.code(400).send({ message: 'Enter a Topic name.' });
+    return store.renameTopic(request.params.topicId, title) ??
+      reply.code(404).send({ message: 'Topic not found.' });
+  });
+
   app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/revisit', (request, reply) => {
-    if (!store.recordTopicRevisit(request.params.topicId, now().toISOString())) {
+    const topicId = request.params.topicId;
+    const visitedAt = now().toISOString();
+    if (request.headers.prefer === 'return=representation') {
+      return store.revisitTopic(topicId, visitedAt) ?? reply.code(404).send({ message: 'Topic not found.' });
+    }
+    if (!store.recordTopicRevisit(topicId, visitedAt)) {
       return reply.code(404).send({ message: 'Topic not found.' });
     }
 
     return reply.code(204).send();
+  });
+
+  app.post<{ Params: TopicParams; Body: CaptureBody & { kind?: unknown } }>('/api/topics/:topicId/notes', (request, reply) => {
+    const { kind, text: input, requestId } = request.body ?? {};
+    const text = captureText(input);
+    if (kind !== 'reflection' && kind !== 'takeaway') {
+      return reply.code(400).send({ message: 'Choose a Reflection or Takeaway.' });
+    }
+    if (!text) return reply.code(400).send({ message: 'Enter some wording to save.' });
+    if (!validRequestId(requestId)) return reply.code(400).send({ message: 'Note request ID is invalid.' });
+
+    const result = store.addTopicNote(request.params.topicId, kind, text, requestId, now().toISOString());
+    if (!result) return reply.code(404).send({ message: 'Topic not found.' });
+    if (result.status === 'conflict') return reply.code(409).send({ message: 'This request already saved a different note.' });
+    return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
   });
 
   if (assetsPath) {

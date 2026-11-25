@@ -3,7 +3,11 @@ import type { FormEvent } from 'react';
 import type { Topic } from '../domain/workflow.ts';
 import { saveCapture } from './api.ts';
 
-export function CaptureForm({ onSaved }: { onSaved: (topic: Topic) => void }) {
+export function CaptureForm({ onSaved, topicId, onCancel }: {
+  onSaved: (topic: Topic) => void;
+  topicId?: string;
+  onCancel?: () => void;
+}) {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -18,7 +22,7 @@ export function CaptureForm({ onSaved }: { onSaved: (topic: Topic) => void }) {
     setFailed(false);
     let topic: Topic;
     try {
-      topic = await saveCapture(draft, attempt.current.id);
+      topic = await saveCapture(draft, attempt.current.id, topicId);
     } catch {
       setFailed(true);
       setSaving(false);
@@ -30,7 +34,7 @@ export function CaptureForm({ onSaved }: { onSaved: (topic: Topic) => void }) {
 
   return (
     <>
-      <h1>New Capture</h1>
+      <h1>{topicId ? 'Add a related Capture' : 'New Capture'}</h1>
       <form onSubmit={submit}>
         <label htmlFor="thought">Your thought</label>
         <textarea
@@ -47,6 +51,7 @@ export function CaptureForm({ onSaved }: { onSaved: (topic: Topic) => void }) {
           <button className="primary" type="submit" disabled={saving || !draft.trim()}>
             {saving ? 'Saving…' : 'Save Capture'}
           </button>
+          {onCancel && <button type="button" disabled={saving} onClick={onCancel}>Cancel</button>}
         </div>
       </form>
     </>

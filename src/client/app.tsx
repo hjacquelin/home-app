@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { AnchorHTMLAttributes, MouseEvent } from 'react';
 import type { CapturePreview, Topic } from '../domain/workflow.ts';
-import { getLibrary, getTopic, recordTopicRevisit } from './api.ts';
+import { getLibrary, revisitTopic } from './api.ts';
 import { CaptureForm } from './capture-form.tsx';
+import { TopicEditForm } from './topic-edit-form.tsx';
+import type { TopicEdit } from './topic-edit-form.tsx';
+import { TopicThread } from './topic-thread.tsx';
 
 type Navigate = (path: string, savedTopic?: Topic) => void;
 
@@ -68,7 +71,6 @@ function LibraryScreen({ navigate }: { navigate: Navigate }) {
                 className="button preview"
                 href={'/topics/' + capture.topicId}
                 navigate={navigate}
-                onClick={() => { void recordTopicRevisit(capture.topicId).catch(() => {}); }}
               >
                 {capture.title && <strong>{capture.title}</strong>}
                 <span className="wording">{capture.preview}</span>
@@ -94,44 +96,58 @@ function TopicScreen({
   navigate: Navigate;
 }) {
   const [topic, setTopic] = useState<Topic | null>(savedTopic ?? null);
+  const [previousVisit, setPreviousVisit] = useState(savedTopic?.lastRevisitedAt ?? null);
   const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState<TopicEdit | 'capture' | null>(null);
+  const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
 
   useEffect(() => {
     if (savedTopic) return undefined;
 
     const controller = new AbortController();
-    void getTopic(id, controller.signal)
-      .then(setTopic)
+    void revisitTopic(id, controller.signal)
+      .then(opened => {
+        setPreviousVisit(opened.lastRevisitedAt);
+        setTopic(opened);
+      })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
   }, [id, savedTopic]);
 
+  function finish(updated: Topic, message: string) {
+    setTopic(updated);
+    setNotice(message);
+    setEditing(null);
+  }
+
+  const cancel = () => setEditing(null);
+  if (editing === 'capture') {
+    return <CaptureForm topicId={id} onSaved={updated => finish(updated, 'Capture saved.')} onCancel={cancel} />;
+  }
+  if (editing && topic) {
+    return <TopicEditForm topic={topic} edit={editing} onSaved={finish} onCancel={cancel} />;
+  }
+
   return (
     <>
-      {savedTopic && <p className="notice" role="status">Capture saved.</p>}
-      <h1>{topic?.title ?? 'Capture'}</h1>
+      {notice && <p className="notice" role="status">{notice}</p>}
+      <div className="topic-heading">
+        <h1>{topic?.title ?? 'Capture'}</h1>
+        {topic && <button type="button" onClick={() => setEditing('rename')}>Rename</button>}
+      </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
-      {topic && (
-        <section aria-label="Thread">
-          <ol className="timeline">
-            {topic.captures.map((capture, position) => (
-              <li key={capture.id}>
-                <time dateTime={capture.createdAt}>
-                  {new Date(capture.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                </time>
-                <strong>{position === 0 ? 'Original Capture' : 'Capture'}</strong>
-                <p data-testid={position === 0 ? 'original-capture' : undefined} className="wording">
-                  {capture.text}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+      {topic && <TopicThread entries={topic.thread} previousVisit={previousVisit} />}
       <div className="actions">
+        {topic && (
+          <>
+            <button type="button" onClick={() => setEditing('reflection')}>Add a reflection</button>
+            <button type="button" onClick={() => setEditing('takeaway')}>Save a takeaway</button>
+            <button type="button" onClick={() => setEditing('capture')}>Add a related Capture</button>
+          </>
+        )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
         <PageLink href="/capture" navigate={navigate} className="button primary">New Capture</PageLink>
       </div>

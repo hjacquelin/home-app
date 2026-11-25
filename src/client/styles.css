@@ -29,7 +29,7 @@ h2 { margin: 12px 0 8px; font-size: 1.05rem; }
 p { margin: 8px 0 14px; }
 h1, p, .preview { overflow-wrap: anywhere; }
 .muted, time { color: #4b5c56; }
-button, textarea { font: inherit; }
+button, input, textarea { font: inherit; }
 
 button, .button {
   display: inline-flex;
@@ -65,17 +65,20 @@ button:disabled {
 
 label { display: block; margin-bottom: 8px; }
 
-textarea {
+input, textarea {
   display: block;
   width: 100%;
-  min-height: 140px;
-  resize: vertical;
   padding: 12px;
   border: 1px solid #9db6aa;
   border-radius: 10px;
   background: #fff;
   color: inherit;
 }
+
+textarea { min-height: 140px; resize: vertical; }
+
+.topic-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.topic-heading h1 { min-width: 0; }
 
 .actions {
   display: flex;
@@ -97,6 +100,17 @@ textarea {
 .preview { display: block; width: 100%; margin: 7px 0; }
 .preview strong { display: block; }
 .wording { white-space: pre-wrap; }
+
+.resume-summary {
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #d9e2de;
+  border-radius: 10px;
+  background: #eef4f0;
+}
+
+.resume-summary h2 { margin-top: 0; }
+.resume-summary p { margin: 4px 0; }
 
 .timeline {
   margin: 0;
@@ -123,3 +137,5 @@ textarea {
 
 .timeline time { display: block; font-size: .8rem; }
 .timeline p { margin-bottom: 0; }
+.timeline .reflection::before { border-radius: 2px; background: #777769; }
+.timeline .takeaway::before { border-radius: 1px; transform: rotate(45deg); background: #815c31; }

@@ -32,7 +32,7 @@ test('starts a blank Capture and finds the original fragment after reopening Hom
     const revisit = home.waitForResponse(response =>
       response.request().method() === 'POST' && response.url().endsWith('/revisit'));
     await preview.click();
-    expect((await revisit).status()).toBe(204);
+    expect((await revisit).ok()).toBe(true);
     await expect(home.getByTestId('original-capture')).toHaveJSProperty('textContent', original);
   } finally {
     await reopened.close();

@@ -1,0 +1,82 @@
+import { expect } from '@playwright/test';
+import { test } from './fixtures.ts';
+
+test('renames a Topic and keeps the original wording alongside a related Capture', async ({ page }) => {
+  await page.goto('/capture');
+  const original = '  Moss by the gate?\nlook after rain  ';
+  await page.getByRole('textbox', { name: 'Your thought' }).fill(original);
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+
+  await page.getByRole('button', { name: 'Rename', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Topic name' }).fill('The garden gate');
+  await page.getByRole('button', { name: 'Save name' }).click();
+  await expect(page.getByRole('heading', { name: 'The garden gate' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add a related Capture' }).click();
+  await page.getByRole('textbox', { name: 'Your thought' }).fill('The moss is on the north side.');
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+  await expect(page.getByRole('region', { name: 'Thread' }).getByRole('listitem')).toHaveCount(2);
+
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Captures' }).click();
+  await page.getByRole('link', { name: /The garden gate/ }).click();
+  const thread = page.getByRole('region', { name: 'Thread' });
+  await expect(thread.getByTestId('original-capture')).toHaveJSProperty('textContent', original);
+  await expect(thread.getByRole('listitem').nth(1)).toContainText('The moss is on the north side.');
+});
+
+test('reopens a Reflection and Takeaway in the Thread without creating follow-up work', async ({ page }) => {
+  await page.goto('/capture');
+  await page.getByRole('textbox', { name: 'Your thought' }).fill('Look at the garden gate after rain.');
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+
+  await page.getByRole('button', { name: 'Add a reflection' }).click();
+  await page.getByRole('textbox', { name: 'Your reflection' }).fill('I only notice the moss when the gate is wet.');
+  await page.getByRole('button', { name: 'Save reflection' }).click();
+  await expect(page.getByRole('status')).toHaveText('Reflection saved.');
+
+  await page.getByRole('button', { name: 'Save a takeaway' }).click();
+  await page.getByRole('textbox', { name: 'Your takeaway' }).fill('Return in different weather.');
+  await page.getByRole('button', { name: 'Save takeaway' }).click();
+  await expect(page.getByRole('status')).toHaveText('Takeaway saved.');
+
+  await page.reload();
+  const entries = page.getByRole('region', { name: 'Thread' }).getByRole('listitem');
+  await expect(entries).toHaveCount(3);
+  await expect(entries.nth(0)).toContainText('Look at the garden gate after rain.');
+  await expect(entries.nth(1)).toContainText('I only notice the moss when the gate is wet.');
+  await expect(entries.nth(2)).toContainText('Return in different weather.');
+});
+
+test('gets a resume summary before the timeline and can leave after reading', async ({ page }) => {
+  await page.goto('/capture');
+  const original = 'See whether plants grow beside the gate.';
+  await page.getByRole('textbox', { name: 'Your thought' }).fill(original);
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+  const leave = () => page.getByRole('link', { name: 'Home', exact: true }).click();
+  const reopen = async () => {
+    await page.getByRole('link', { name: 'Captures' }).click();
+    await page.getByRole('link', { name: original }).click();
+  };
+
+  await leave();
+  await reopen();
+  const summary = page.getByRole('region', { name: 'Resume summary' });
+  await expect(summary).toContainText('No additions yet.');
+  await page.getByRole('button', { name: 'Add a reflection' }).click();
+  await page.getByRole('textbox', { name: 'Your reflection' }).fill('Only one stem survived the frost.');
+  await page.getByRole('button', { name: 'Save reflection' }).click();
+  await leave();
+
+  await reopen();
+  const regions = page.getByRole('main').getByRole('region');
+  await expect(regions.nth(0)).toHaveAccessibleName('Resume summary');
+  await expect(regions.nth(1)).toHaveAccessibleName('Thread');
+  await expect(summary).toContainText('1 new entry since your last visit.');
+  await expect(regions.nth(1)).toContainText('Only one stem survived the frost.');
+  await leave();
+
+  await reopen();
+  await expect(summary).toContainText('No new entries since your last visit.');
+  await expect(regions.nth(1).getByRole('listitem')).toHaveCount(2);
+});
