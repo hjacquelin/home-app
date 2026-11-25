@@ -1,3 +1,4 @@
+import type { ReviewPreview, ReviewSelection, UsageActivity, UsageReview } from '../domain/usage-review.ts';
 import type { AiReport } from '../domain/ai.ts';
 import type { Focus } from '../domain/focus.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
@@ -124,3 +125,25 @@ export async function setReminderSubscription(endpoint: string | null): Promise<
   } : { method: 'DELETE' });
   if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
 }
+
+export const getUsageActivity = (signal: AbortSignal) => readJson<UsageActivity>('/api/usage-review', { signal });
+
+function postUsageReview<T>(path: string, body: object) {
+  return readJson<T>('/api/usage-review/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export const previewUsageReview = (selection: ReviewSelection) =>
+  postUsageReview<ReviewPreview>('preview', selection);
+
+export const sendUsageReview = (selection: ReviewSelection, revision: string, requestId: string) =>
+  postUsageReview<{ id: string }>('runs', { ...selection, revision, requestId });
+
+export const getUsageReview = (id: string, signal: AbortSignal) =>
+  readJson<UsageReview>('/api/usage-review/runs/' + encodeURIComponent(id), { signal });
+
+export const createUsageReviewTasks = (id: string, taskIds: string[]) =>
+  postUsageReview<UsageReview>('runs/' + encodeURIComponent(id) + '/tasks', { taskIds });
