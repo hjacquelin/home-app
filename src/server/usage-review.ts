@@ -13,6 +13,7 @@ export function registerUsageReview(
 ) {
   const store = workflow.usageReview;
   const observers = new Map<string, () => void>();
+  const launching = new Set<string>();
 
   function stopObserving(id: string) {
     observers.get(id)?.();
@@ -64,6 +65,7 @@ export function registerUsageReview(
         return reply.code(409).send({ message: 'This request already sent a different preview.' });
       }
 
+      launching.add(requestId);
       const { paseo } = config;
       const workspace: WorkspaceIntent = {
         topicId: requestId, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
@@ -82,6 +84,7 @@ export function registerUsageReview(
         const captureIds = new Set((JSON.parse(confirmed.context) as ReviewContext).captures.map(capture => capture.id));
         let ready = false;
         const unsubscribe = await paseo.observe(launch, observation => {
+          if (observation.status === 'turn-succeeded') return;
           if (observation.status !== 'turn-ended') {
             store.status(requestId, observation.status);
             return;
@@ -112,13 +115,22 @@ export function registerUsageReview(
       } catch (error) {
         request.log.warn({ err: error, runId: requestId }, 'Home could not confirm the usage review launch');
         store.status(requestId, 'unfinished');
+      } finally {
+        launching.delete(requestId);
       }
       return reply.code(202).send({ id: requestId });
     },
   );
 
-  app.get<{ Params: { id: string } }>('/api/usage-review/runs/:id', (request, reply) =>
-    store.review(request.params.id) ?? reply.code(404).send({ message: 'Usage review not found.' }));
+  app.get<{ Params: { id: string } }>('/api/usage-review/runs/:id', (request, reply) => {
+    const { id } = request.params;
+    const review = store.review(id);
+    if (!review) return reply.code(404).send({ message: 'Usage review not found.' });
+    if (review.status !== 'ready' && !launching.has(id) && !observers.has(id)) {
+      return { ...review, status: 'unfinished' };
+    }
+    return review;
+  });
 
   app.post<{ Params: { id: string }; Body: { taskIds?: unknown } }>(
     '/api/usage-review/runs/:id/tasks', (request, reply) => {

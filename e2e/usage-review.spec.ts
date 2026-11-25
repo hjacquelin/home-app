@@ -9,6 +9,10 @@ test('review recent usage, preview what AI sees, and choose a follow-up task', a
   const topicUrl = page.url();
   await page.reload();
   await expect(page.getByText('Measure the back gate.')).toBeVisible();
+  await page.getByRole('button', { name: 'Add a reflection' }).click();
+  await page.getByRole('textbox').fill('I forgot where I put the tape measure.');
+  await page.getByRole('button', { name: 'Save reflection' }).click();
+  await expect(page.getByText('Reflection saved.')).toBeVisible();
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await page.getByRole('link', { name: 'Review usage' }).click();
@@ -19,6 +23,13 @@ test('review recent usage, preview what AI sees, and choose a follow-up task', a
   await page.getByRole('button', { name: 'Preview material' }).click();
   const preview = page.getByRole('region', { name: 'Material to send' }).locator('pre');
   await expect(preview).toContainText('Measure the back gate.');
+  await expect(preview).not.toContainText('I forgot where I put the tape measure.');
+  await expect(page.getByRole('checkbox', { name: 'Include Takeaways' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'Include Reflections' }).check();
+  await expect(page.getByRole('button', { name: 'Send to AI' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview material' }).click();
+  await expect(preview).toContainText('I forgot where I put the tape measure.');
+  await expect(preview).not.toContainText('I’m unsure why I put it off.');
   expect(paseo.launches).toHaveLength(0);
   const material = await preview.textContent();
   await page.getByRole('button', { name: 'Send to AI' }).click();

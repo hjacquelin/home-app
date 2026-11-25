@@ -1,9 +1,11 @@
-import type { LaunchIntent, PaseoAdapter, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
+import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, TurnEnded, WorkspaceIntent } from './paseo-adapter.ts';
 
 export class FakePaseo implements PaseoAdapter {
   readonly launches: LaunchIntent[] = [];
   readonly workspaces: WorkspaceIntent[] = [];
   private readonly listeners = new Map<string, (result: RunObservation) => void>();
+  private readonly latest = new Map<string, RunObservation>();
+  private readonly transcript = new Map<string, Map<string, TurnEnded>>();
 
   async hostId() {
     return 'local pc';
@@ -18,8 +20,15 @@ export class FakePaseo implements PaseoAdapter {
     return intent.workspaceId;
   }
 
-  async observe(run: LaunchIntent, listener: (result: RunObservation) => void) {
+  async observe(run: LaunchIntent, listener: (result: RunObservation) => void, recovery?: RunRecovery) {
     this.listeners.set(run.agentId, listener);
+    const history = this.transcript.get(run.agentId);
+    for (const turnId of recovery?.successfulTurns() ?? []) {
+      const turn = history?.get(turnId);
+      if (turn) listener(turn);
+    }
+    const latest = this.latest.get(run.agentId);
+    if (latest) listener(latest);
     return () => this.listeners.delete(run.agentId);
   }
 
@@ -28,9 +37,24 @@ export class FakePaseo implements PaseoAdapter {
     return { hostId: intent.hostId, workspaceId: intent.workspaceId, agentId: intent.agentId };
   }
 
+  async findSession(intent: LaunchIntent) {
+    const found = this.launches.find(({ id }) => id === intent.id);
+    return found ? { hostId: found.hostId, workspaceId: found.workspaceId, agentId: found.agentId } : null;
+  }
+
   emit(agentId: string, ...results: RunObservation[]) {
     const listener = this.listeners.get(agentId);
-    for (const result of results) listener?.(result);
+    for (const result of results) {
+      if (result.status === 'turn-ended' && result.agentId === agentId) {
+        const history = this.transcript.get(agentId) ?? new Map();
+        history.set(result.turnId, result);
+        this.transcript.set(agentId, history);
+        this.latest.set(agentId, { status: result.outcome === 'completed' ? 'awaiting-reply' : 'unfinished' });
+      } else if (result.status !== 'turn-succeeded' && result.status !== 'turn-ended') {
+        this.latest.set(agentId, result);
+      }
+      listener?.(result);
+    }
   }
 
   async close() {}

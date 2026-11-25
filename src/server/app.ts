@@ -9,6 +9,7 @@ import { WorkflowStore } from './workflow-store.ts';
 import { registerInitiatives } from './initiatives.ts';
 import { registerThinking } from './thinking.ts';
 import { registerUsageReview } from './usage-review.ts';
+import { workspaceProvisioner } from './paseo-workspace.ts';
 
 interface AppOptions {
   databasePath: string;
@@ -131,8 +132,9 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Task not found.' });
   });
 
-  const stopAiRuns = registerAiRuns(app, store, now, ai);
-  const stopThinking = registerThinking(app, store, now, validRequestId, ai);
+  const provisionWorkspace = ai && workspaceProvisioner(ai.paseo, store.ai);
+  const stopAiRuns = registerAiRuns(app, store, now, ai, provisionWorkspace);
+  const stopThinking = registerThinking(app, store, now, validRequestId, ai, provisionWorkspace);
   const stopUsageReview = registerUsageReview(app, store, now, validRequestId, ai);
   registerInitiatives(app, store, now, repoPath);
   registerFocus(app, store.focus);

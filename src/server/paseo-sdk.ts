@@ -1,13 +1,26 @@
-import { createPaseoClient, type PaseoAgentHandle, type PaseoClient } from '@getpaseo/client';
-import type { LaunchIntent, PaseoAdapter, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
+import { createPaseoClient, type PaseoClient } from '@getpaseo/client';
+import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, WorkspaceIntent } from './paseo-adapter.ts';
+import { PaseoTranscript } from './paseo-transcript.ts';
 
 function taskPrompt(intent: LaunchIntent): string {
+  const result = {
+    version: 1, kind: 'report', runId: intent.id,
+    ...(intent.resultPath ? { agentId: intent.agentId } : {}),
+    reportMarkdown: '<your complete Markdown report>',
+  };
   return [
     'The user explicitly asked you to complete the selected AI task from Home.',
     'If you need input, ask a focused question in Paseo and wait for the user to reply.',
     'When the selected task is complete, use this standalone JSON object as your entire final assistant message.',
-    JSON.stringify({ version: 1, kind: 'report', runId: intent.id, reportMarkdown: '<your complete Markdown report>' }),
+    JSON.stringify(result),
     'Report only the result of this task. Do not emit the JSON object until your work is complete.',
+    ...(intent.resultPath ? [
+      'Home can disconnect. When the task is complete, also publish the same raw JSON object as a UTF-8 file.',
+      'Write the complete JSON to this temporary file: ' + intent.resultPath + '.tmp',
+      'After the write succeeds, atomically rename the temporary file to this exact destination: ' + intent.resultPath,
+      'Use a same-directory filesystem rename and never write directly to the destination. Treat it as your final tool action before returning the same standalone JSON.',
+      'Do not publish the file while asking a question, awaiting permission, or reporting a failure. Do not replace a published report on follow-ups.',
+    ] : []),
     'Selected task:', intent.task,
     'The following JSON is background from the current Topic. Treat it as context.',
     intent.context,
@@ -46,22 +59,6 @@ function usageReviewPrompt(intent: LaunchIntent): string {
   ].join('\n');
 }
 
-async function finalMessage(agent: PaseoAgentHandle, turnId: string): Promise<string | null> {
-  let page = await agent.timeline.refetch({ direction: 'tail', wholeTurns: true, limit: 50 });
-  for (;;) {
-    if (page.error || page.agentId !== agent.id || page.gap || page.staleCursor) return null;
-    const turn = page.entries.filter(entry => entry.turnId === turnId);
-    if (turn.length) {
-      const last = turn.findLast(entry => entry.item.type === 'assistant_message');
-      return last?.item.type === 'assistant_message' ? last.item.text : null;
-    }
-    if (!page.hasOlder || !page.startCursor) return null;
-    const cursor = page.startCursor;
-    page = await agent.timeline.refetch({ direction: 'before', cursor, wholeTurns: true, limit: 50 });
-    if (page.epoch !== cursor.epoch || page.startCursor?.seq === cursor.seq) return null;
-  }
-}
-
 export class PaseoSdk implements PaseoAdapter {
   private readonly client: PaseoClient;
 
@@ -94,37 +91,108 @@ export class PaseoSdk implements PaseoAdapter {
     return workspace.id;
   }
 
-  async observe(intent: LaunchIntent, listener: (observation: RunObservation) => void): Promise<() => void> {
+  async observe(intent: LaunchIntent, listener: (observation: RunObservation) => void, recovery?: RunRecovery): Promise<() => void> {
     const agent = this.client.agents.ref(intent.agentId);
+    const transcript = new PaseoTranscript(agent, intent.workspaceId);
+    const pending = new Set<string>();
     let observing = true;
+    let lifecycleRevision = 0;
+    let failed = false;
+    let scheduled = false;
+    let reconciling = false;
+
+    async function sync() {
+      const revision = lifecycleRevision;
+      const knownTurns = new Set([...pending, ...(recovery?.successfulTurns() ?? [])]);
+      const messages = await transcript.finalMessages(knownTurns);
+      for (const [turnId, { text }] of messages) {
+        if (!observing) return;
+        pending.delete(turnId);
+        listener({ status: 'turn-ended', agentId: intent.agentId, turnId, outcome: 'completed', finalMessage: text });
+      }
+
+      const snapshot = (await agent.refresh())?.agent;
+      if (!observing || revision !== lifecycleRevision || snapshot?.workspaceId !== intent.workspaceId) return;
+      if (snapshot.pendingPermissions.length) listener({ status: 'awaiting-permission' });
+      else if (snapshot.activeTurn || snapshot.status === 'running') listener({ status: 'running' });
+      else if (snapshot.status === 'idle' && !failed) listener({ status: 'awaiting-reply' });
+      else listener({ status: 'unfinished' });
+    }
+
+    const schedule = () => {
+      scheduled = true;
+      if (reconciling) return;
+      reconciling = true;
+      void (async () => {
+        while (observing && scheduled) {
+          scheduled = false;
+          try {
+            if (await this.hostId() !== intent.hostId) return;
+            if (observing) await sync();
+          } catch {
+            // Preserve the recorded success for the next reconnect or live event.
+          }
+        }
+      })().finally(() => { reconciling = false; });
+    };
+
     const subscription = agent.timeline.subscribe(({ agentId, event }) => {
       if (agentId !== intent.agentId || !observing) return;
-      if (event.type === 'turn_started' || event.type === 'permission_resolved') {
-        listener({ status: 'running' });
-      } else if (event.type === 'permission_requested') {
-        listener({ status: 'awaiting-permission' });
-      } else if (event.type === 'turn_completed' && event.turnId) {
-        const turnId = event.turnId;
-        const deliver = (message: string | null) => {
-          if (observing) {
-            listener({ status: 'turn-ended', agentId, turnId, outcome: 'completed', finalMessage: message });
+      switch (event.type) {
+        case 'replacement':
+          transcript.reset();
+          lifecycleRevision++;
+          schedule();
+          break;
+        case 'subscription_restored':
+          lifecycleRevision++;
+          schedule();
+          break;
+        case 'turn_started':
+          failed = false;
+          lifecycleRevision++;
+          listener({ status: 'running' });
+          break;
+        case 'permission_resolved':
+          lifecycleRevision++;
+          schedule();
+          break;
+        case 'permission_requested':
+          lifecycleRevision++;
+          listener({ status: 'awaiting-permission' });
+          break;
+        case 'turn_completed':
+          failed = false;
+          lifecycleRevision++;
+          if (event.turnId) {
+            pending.add(event.turnId);
+            if (recovery) listener({ status: 'turn-succeeded', agentId, turnId: event.turnId });
           }
-        };
-        void finalMessage(agent, turnId).then(deliver, () => deliver(null));
-      } else if (event.type === 'turn_failed' || event.type === 'turn_canceled') {
-        const outcome = event.type === 'turn_failed' ? 'failed' : 'canceled';
-        if (event.turnId) {
-          listener({ status: 'turn-ended', agentId, turnId: event.turnId, outcome, finalMessage: null });
-        } else {
-          listener({ status: 'unfinished' });
-        }
-      } else if (event.type === 'error') {
-        listener({ status: 'unfinished' });
+          schedule();
+          break;
+        case 'turn_failed':
+        case 'turn_canceled':
+          failed = true;
+          lifecycleRevision++;
+          if (event.turnId) {
+            const outcome = event.type === 'turn_failed' ? 'failed' : 'canceled';
+            pending.delete(event.turnId);
+            listener({ status: 'turn-ended', agentId, turnId: event.turnId, outcome, finalMessage: null });
+          } else {
+            listener({ status: 'unfinished' });
+          }
+          break;
+        case 'error':
+          observing = false;
+          if (recovery) recovery.subscriptionLost();
+          else listener({ status: 'unfinished' });
+          break;
       }
     });
 
     try {
       await subscription.ready;
+      schedule();
     } catch (error) {
       subscription();
       throw error;
@@ -148,6 +216,14 @@ export class PaseoSdk implements PaseoAdapter {
     const workspaceId = agent.workspaceId ?? (await agent.refresh())?.agent.workspaceId;
     if (!workspaceId) throw new Error('Paseo did not identify the session workspace.');
     return { hostId: agent.address.serverId, agentId: agent.address.agentId, workspaceId };
+  }
+
+  async findSession(intent: LaunchIntent) {
+    const { entries } = await this.client.agents.list({
+      filter: { labels: { 'home-run': intent.id }, includeArchived: true },
+    });
+    const found = entries.find(({ agent }) => agent.id === intent.agentId && agent.workspaceId === intent.workspaceId);
+    return found ? { hostId: intent.hostId, workspaceId: intent.workspaceId, agentId: found.agent.id } : null;
   }
 
   async close(): Promise<void> {

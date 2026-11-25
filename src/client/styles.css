@@ -180,3 +180,8 @@ label[for="task-owner"] { margin-top: 12px; }
 .report-body { overflow-wrap: anywhere; }
 .report-body pre { overflow-x: auto; }
 .timeline .task > button { margin-right: 8px; }
+
+.usage-choices { min-width: 0; margin: 12px 0; }
+.usage-choices label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.usage-choices input[type="checkbox"] { width: auto; margin: 0; flex: none; }
+.usage-preview { overflow-wrap: anywhere; }

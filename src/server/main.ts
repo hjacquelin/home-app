@@ -1,10 +1,11 @@
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { PaseoSdk } from './paseo-sdk.ts';
 import { createApp } from './app.ts';
 import { configureWebPush } from './web-push.ts';
 
+const databasePath = resolve(process.env.HOME_DATABASE_PATH ?? resolve('data', 'home.sqlite'));
 const app = createApp({
-  databasePath: process.env.HOME_DATABASE_PATH ?? resolve('data', 'home.sqlite'),
+  databasePath,
   repoPath: process.env.HOME_REPO_PATH,
   assetsPath: resolve('dist'),
   logger: true,
@@ -14,6 +15,7 @@ const app = createApp({
     repository: process.env.HOME_REPO_PATH ?? resolve('.'),
     projectId: process.env.HOME_PASEO_PROJECT_ID,
     model: process.env.HOME_PASEO_CODEX_MODEL,
+    resultDirectory: resolve(dirname(databasePath), 'paseo-results'),
   },
 });
 

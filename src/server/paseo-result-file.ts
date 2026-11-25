@@ -1,0 +1,40 @@
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { reportText } from '../domain/report.ts';
+import type { LaunchIntent } from './paseo-adapter.ts';
+
+const maxFileBytes = 128_000 * 4;
+
+export function prepareResultDirectory(path: string): string {
+  const directory = resolve(path);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return realpathSync(directory);
+}
+
+export function publishedReport({ id, agentId, resultPath }: LaunchIntent): string | null {
+  if (!resultPath || !isAbsolute(resultPath) || basename(resultPath) !== id + '.json') return null;
+  try {
+    if (realpathSync(dirname(resultPath)) !== dirname(resultPath)) return null;
+    const expected = lstatSync(resultPath);
+    if (!expected.isFile() || expected.nlink !== 1 || expected.size > maxFileBytes) return null;
+    const fd = openSync(resultPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const actual = fstatSync(fd);
+      if (!actual.isFile() || actual.dev !== expected.dev || actual.ino !== expected.ino
+          || actual.nlink !== 1 || actual.size !== expected.size) return null;
+      const bytes = Buffer.alloc(actual.size + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const read = readSync(fd, bytes, offset, bytes.length - offset, null);
+        if (read === 0) break;
+        offset += read;
+      }
+      if (offset !== actual.size) return null;
+      return reportText(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset)), id, agentId, true);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}

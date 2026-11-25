@@ -143,7 +143,7 @@ export function UsageReviewScreen({ navigate }: { navigate: Navigate }) {
       {activity && activity.captures.length > 0 && (
         <section aria-labelledby="usage-ai-heading">
           <h2 id="usage-ai-heading">Review Captures with AI</h2>
-          <fieldset disabled={busy}>
+          <fieldset className="usage-choices" disabled={busy}>
             <legend>Choose Captures</legend>
             {activity.captures.map(capture => (
               <div key={capture.id}>
@@ -158,7 +158,7 @@ export function UsageReviewScreen({ navigate }: { navigate: Navigate }) {
               </div>
             ))}
           </fieldset>
-          <fieldset disabled={busy}>
+          <fieldset className="usage-choices" disabled={busy}>
             <legend>Optional notes from the selected Captures’ Topics</legend>
             <div><label><input type="checkbox" checked={selection.reflections}
               onChange={event => updateSelection({ reflections: event.target.checked })} /> Include Reflections</label></div>
@@ -169,7 +169,7 @@ export function UsageReviewScreen({ navigate }: { navigate: Navigate }) {
           {preview && (
             <section aria-labelledby="material-heading">
               <h3 id="material-heading">Material to send</h3>
-              <pre className="wording">{preview.context}</pre>
+              <pre className="wording usage-preview">{preview.context}</pre>
               <button type="button" className="primary" disabled={busy} onClick={send}>Send to AI</button>
             </section>
           )}
@@ -236,7 +236,7 @@ export function UsageReviewResultScreen({ id, navigate }: { id: string; navigate
           <p className="wording">{review.result.friction}</p>
           {review.result.tasks.length > 0 && (
             <>
-              <fieldset disabled={saving}>
+              <fieldset className="usage-choices" disabled={saving}>
                 <legend>Choose follow-up tasks</legend>
                 {review.result.tasks.map(task => {
                   const created = review.createdTaskIds.includes(task.id);

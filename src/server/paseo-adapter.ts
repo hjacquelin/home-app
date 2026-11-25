@@ -16,6 +16,7 @@ export interface RunIntent {
   model: string | null;
   workspaceId: string;
   purpose?: 'think' | 'usage-review';
+  resultPath?: string | null;
 }
 
 export interface LaunchIntent extends Omit<RunIntent, 'model'> {
@@ -37,13 +38,21 @@ export interface TurnEnded {
   finalMessage: string | null;
 }
 
-export type RunObservation = TurnEnded | { status: 'running' | 'awaiting-reply' | 'awaiting-permission' | 'unfinished' };
+export type RunObservation = TurnEnded
+  | { status: 'turn-succeeded'; agentId: string; turnId: string }
+  | { status: 'running' | 'awaiting-reply' | 'awaiting-permission' | 'unfinished' };
+
+export interface RunRecovery {
+  successfulTurns(): string[];
+  subscriptionLost(): void;
+}
 
 export interface PaseoAdapter {
   hostId(): Promise<string>;
   defaultModel(): Promise<string>;
   createWorkspace(intent: WorkspaceIntent): Promise<string>;
-  observe(intent: LaunchIntent, listener: (observation: RunObservation) => void): Promise<() => void>;
+  observe(intent: LaunchIntent, listener: (observation: RunObservation) => void, recovery?: RunRecovery): Promise<() => void>;
+  findSession(intent: LaunchIntent): Promise<SessionAddress | null>;
   launch(intent: LaunchIntent): Promise<SessionAddress>;
   close(): Promise<void>;
 }

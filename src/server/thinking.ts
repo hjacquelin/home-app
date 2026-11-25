@@ -1,14 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { thinkingResult } from '../domain/thinking.ts';
 import type { AiOptions } from './ai-runs.ts';
-import { workspaceProvisioner } from './paseo-workspace.ts';
+import type { WorkspaceIntent } from './paseo-adapter.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerThinking(
   app: FastifyInstance, store: WorkflowStore, now: () => Date, validRequestId: (value: unknown) => value is string, config?: AiOptions,
+  provisionWorkspace?: (workspace: WorkspaceIntent) => Promise<void>,
 ) {
   const observers = new Map<string, () => void>();
-  const provisionWorkspace = config && workspaceProvisioner(config.paseo, store.ai);
   const thinking = store.thinking;
 
   function stopObserving(id: string) {

@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { createApp } from './app.ts';
+import { FakePaseo } from './fake-paseo.ts';
+import type { LaunchIntent, RunObservation } from './paseo-adapter.ts';
+import type { Topic } from '../domain/workflow.ts';
+
+class LostResponsePaseo extends FakePaseo {
+  override async launch(intent: LaunchIntent) {
+    const address = await super.launch(intent);
+    if (this.launches.length === 1) throw new Error('Connection dropped after daemon accepted launch');
+    return address;
+  }
+}
+
+function fixture(paseo: FakePaseo = new FakePaseo()) {
+  const directory = mkdtempSync(join(tmpdir(), 'home-recovery-'));
+  const options = { databasePath: join(directory, 'home.sqlite'), ai: { paseo, repository: directory, resultDirectory: directory } };
+  let app = createApp(options);
+  let topicUrl: string;
+  let runUrl: string;
+  return {
+    async replayOpen(status: RunObservation['status']) {
+      for (let replay = 0; replay < 2; replay++) {
+        await this.restart();
+        await expect.poll(this.task).toMatchObject({ status: 'open', run: { status } });
+        expect(await this.pending()).toEqual([]);
+      }
+    },
+    async launch() {
+      const capture = await app.inject({
+        method: 'POST', url: '/api/captures', payload: { text: 'The garden gate sticks', requestId: randomUUID() },
+      });
+      topicUrl = '/api/topics/' + capture.json().id;
+      const added = await app.inject({
+        method: 'POST', url: topicUrl + '/tasks',
+        payload: { text: 'Compare replacement hinges', owner: 'ai', requestId: randomUUID() },
+      });
+      runUrl = topicUrl + '/tasks/' + added.json().thread.at(-1).id + '/runs';
+      await app.inject({ method: 'POST', url: runUrl });
+      return paseo.launches[0];
+    },
+    async task() {
+      const topic = (await app.inject(topicUrl)).json<Topic>();
+      return topic.thread.find(entry => entry.kind === 'task');
+    },
+    async pending() {
+      return (await app.inject('/api/reports/pending')).json();
+    },
+    async disconnect() { await app.close(); },
+    async restart() {
+      await app.close();
+      app = createApp(options);
+      await app.ready();
+    },
+    async close() {
+      await app.close();
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+it('recovers the same saved session when the launch response is lost and Home restarts', async () => {
+  const paseo = new LostResponsePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    await home.restart();
+    await expect.poll(home.task).toMatchObject({
+      status: 'open', run: { id: run.id, session: { nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId } },
+    });
+    expect(new Set(paseo.launches.map(({ agentId }) => agentId))).toEqual(new Set([run.agentId]));
+  } finally {
+    await home.close();
+  }
+});
+
+it('recovers a current atomically published report after a later reply and only queues it once', async () => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    paseo.emit(run.agentId, { status: 'awaiting-reply' });
+    expect(await home.task()).toMatchObject({ status: 'open', run: { status: 'awaiting-reply' } });
+    await home.disconnect();
+
+    expect(run.resultPath).toEqual(expect.any(String));
+    const path = run.resultPath!;
+    const result = { version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'The brass hinge fits.' };
+    writeFileSync(path + '.tmp', JSON.stringify(result));
+    renameSync(path + '.tmp', path);
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'later-turn', outcome: 'completed', finalMessage: 'ACK',
+    });
+
+    for (let replay = 0; replay < 2; replay++) {
+      await home.restart();
+      await expect.poll(home.pending).toMatchObject([{ id: run.id, text: result.reportMarkdown, reviewedAt: null }]);
+      expect(await home.task()).toMatchObject({ status: 'done', run: { id: run.id, status: 'completed' } });
+    }
+  } finally {
+    await home.close();
+  }
+});
+
+it('recovers a report from transcript history when Home recorded success before losing the transcript', async () => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn', outcome: 'completed', finalMessage: null,
+    });
+    expect(await home.task()).toMatchObject({ status: 'open' });
+    await home.disconnect();
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, kind: 'report', runId: run.id, reportMarkdown: 'The brass hinge fits.' }),
+    }, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'newer-turn', outcome: 'completed', finalMessage: 'ACK',
+    });
+    await home.restart();
+    await expect.poll(home.pending).toMatchObject([{ id: run.id, text: 'The brass hinge fits.' }]);
+    expect(await home.task()).toMatchObject({ status: 'done' });
+  } finally {
+    await home.close();
+  }
+});
+
+it.each(['awaiting-reply', 'awaiting-permission', 'canceled', 'failed', 'ambiguous', 'missing', 'invalid'] as const)(
+  'leaves the task open after replaying a %s turn',
+  async state => {
+    const paseo = new FakePaseo();
+    const home = fixture(paseo);
+    try {
+      const run = await home.launch();
+      const report = JSON.stringify({ version: 1, kind: 'report', runId: run.id, reportMarkdown: 'The brass hinge fits.' });
+      if (state === 'awaiting-reply' || state === 'awaiting-permission') {
+        if (state === 'awaiting-permission') {
+          writeFileSync(run.resultPath! + '.tmp', JSON.stringify({
+            version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'The brass hinge fits.',
+          }));
+          renameSync(run.resultPath! + '.tmp', run.resultPath!);
+        }
+        paseo.emit(run.agentId, { status: state });
+      } else {
+        if (state !== 'ambiguous') {
+          paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
+        }
+        await home.disconnect();
+        paseo.emit(run.agentId, {
+          status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn',
+          outcome: state === 'canceled' || state === 'failed' ? state : 'completed',
+          finalMessage: state === 'missing' ? null : state === 'invalid' ? 'Invalid report' : report,
+        });
+      }
+      const expected = state === 'canceled' || state === 'failed' ? 'unfinished'
+        : state === 'awaiting-permission' ? state : 'awaiting-reply';
+      await home.replayOpen(expected);
+    } finally {
+      await home.close();
+    }
+  },
+);
+
+it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpublished'] as const)(
+  'leaves the task open when the result file has %s',
+  async fault => {
+    const paseo = new FakePaseo();
+    const home = fixture(paseo);
+    try {
+      const run = await home.launch();
+      paseo.emit(run.agentId, { status: 'awaiting-reply' });
+      await home.disconnect();
+      const result = {
+        version: 1, kind: 'report',
+        runId: fault === 'wrong run' ? randomUUID() : run.id,
+        agentId: fault === 'missing agent' ? undefined : fault === 'wrong agent' ? randomUUID() : run.agentId,
+        reportMarkdown: fault === 'invalid payload' ? '  ' : 'The brass hinge fits.',
+      };
+      writeFileSync(run.resultPath! + '.tmp', JSON.stringify(result));
+      if (fault !== 'unpublished') renameSync(run.resultPath! + '.tmp', run.resultPath!);
+      await home.replayOpen('awaiting-reply');
+    } finally {
+      await home.close();
+    }
+  },
+);
