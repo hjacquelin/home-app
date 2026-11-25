@@ -14,6 +14,23 @@ function taskPrompt(intent: LaunchIntent): string {
   ].join('\n');
 }
 
+function thinkingPrompt(intent: LaunchIntent): string {
+  const result = { version: 1, runId: intent.id };
+  return [
+    'The user explicitly asked you to help think through the selected Capture. Use the supplied Thread context as background.',
+    'Discuss the idea in this conversation only. Propose actions for the user to approve in Home.',
+    'For a vague Capture ask one focused question. For a concrete idea propose one task or plan.',
+    'If the Thread supports closing an open user-owned task in the current Topic, you may suggest marking it done using its ID.',
+    'Use one of these standalone JSON objects as your entire final assistant message. Replace the example text with your response.',
+    JSON.stringify({ ...result, kind: 'question', text: '<focused question>' }),
+    JSON.stringify({ ...result, kind: 'task', text: '<proposed task>', owner: 'user' }) + ' (owner can be user or ai)',
+    JSON.stringify({ ...result, kind: 'plan', text: '<proposed plan>' }),
+    JSON.stringify({ ...result, kind: 'completion', text: '<reason to close the task>', taskId: '<open user task ID>' }),
+    'If the user replies, follow the same format for the next response.',
+    intent.context,
+  ].join('\n');
+}
+
 async function finalMessage(agent: PaseoAgentHandle, turnId: string): Promise<string | null> {
   let page = await agent.timeline.refetch({ direction: 'tail', wholeTurns: true, limit: 50 });
   for (;;) {
@@ -110,7 +127,7 @@ export class PaseoSdk implements PaseoAdapter {
       labels: { 'home-run': intent.id },
       config: { provider: 'codex/' + intent.model },
       title: intent.task.slice(0, 100),
-      prompt: taskPrompt(intent),
+      prompt: intent.purpose === 'think' ? thinkingPrompt(intent) : taskPrompt(intent),
     });
     const workspaceId = agent.workspaceId ?? (await agent.refresh())?.agent.workspaceId;
     if (!workspaceId) throw new Error('Paseo did not identify the session workspace.');

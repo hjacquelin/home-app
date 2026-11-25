@@ -10,6 +10,7 @@ const labels: Record<ThreadEntry['kind'], string> = {
   reflection: 'Reflection',
   takeaway: 'Takeaway',
   task: 'Task',
+  plan: 'Plan',
   report: 'AI report',
   'initiative-started': 'Initiative started',
   'initiative-linked': 'Initiative started',
@@ -26,7 +27,7 @@ function entryAnchor(entry: ThreadEntry): string | undefined {
   }
 }
 
-export function TopicThread({ entries, previousVisit, completingTask, startingTask, busy, navigate, onRunTask, onMarkTaskDone, onStartInitiative }: {
+export function TopicThread({ entries, previousVisit, completingTask, startingTask, busy, navigate, onRunTask, onMarkTaskDone, onStartInitiative, onThink }: {
   entries: ThreadEntry[];
   previousVisit: string | null;
   completingTask: string | null;
@@ -36,6 +37,7 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
   navigate: Navigate;
   onMarkTaskDone: (taskId: string) => void;
   onStartInitiative: (captureId: string) => void;
+  onThink: (captureId: string) => void;
 }) {
   useEffect(() => {
     const hash = window.location.hash;
@@ -86,9 +88,13 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
               )}
               {(entry.kind === 'original-capture' || entry.kind === 'capture') && (
                 <div className="actions">
+                  <button type="button" disabled={busy} onClick={() => onThink(entry.id)}>Think it through with AI</button>
                   <button type="button" disabled={busy || linkedCaptures.has(entry.id)}
                     onClick={() => onStartInitiative(entry.id)}>Start an Initiative</button>
                 </div>
+              )}
+              {(entry.kind === 'plan' || entry.kind === 'task') && entry.sourceCaptureId && (
+                <a href={'#capture-' + entry.sourceCaptureId}>Source Capture</a>
               )}
               {(entry.kind === 'initiative-started' || entry.kind === 'initiative-linked' || entry.kind === 'spec-linked') && (
                 <div className="actions">

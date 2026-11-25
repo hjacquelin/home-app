@@ -1,4 +1,5 @@
 import type { AiReport, TaskRun } from './ai.ts';
+import type { ApprovedPlan, ThinkingSession } from './thinking.ts';
 
 export interface Capture {
   id: string;
@@ -21,6 +22,7 @@ export interface Task extends Capture {
   status: TaskStatus;
   completedAt: string | null;
   run?: TaskRun;
+  sourceCaptureId?: string;
 }
 
 export interface InitiativeSpec {
@@ -44,7 +46,7 @@ export interface InitiativeEvent extends Capture {
   specReference: string | null;
 }
 
-export type ThreadEntry = ThreadNote | Task | InitiativeEvent | AiReport;
+export type ThreadEntry = ThreadNote | Task | InitiativeEvent | AiReport | ApprovedPlan;
 
 export interface Topic {
   id: string;
@@ -53,6 +55,7 @@ export interface Topic {
   captures: Capture[];
   thread: ThreadEntry[];
   initiative: Initiative | null;
+  thinking?: ThinkingSession[];
 }
 
 export interface TopicPreview {
