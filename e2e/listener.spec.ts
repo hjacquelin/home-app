@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 const repository = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 
 async function withHome(host: string | undefined, visit: (url: string) => Promise<void>) {
-  const address = host ?? '127.0.0.1';
+  const address = host || '127.0.0.1';
   const socket = createServer().listen(0, address);
   await once(socket, 'listening');
   const bound = socket.address();
@@ -51,12 +51,18 @@ async function withHome(host: string | undefined, visit: (url: string) => Promis
   }
 }
 
-test('starts Home on IPv4 loopback when the listening address is unset', async ({ request }) => {
-  await withHome(undefined, async url => {
-    const response = await request.get(`${url}/capture`);
-    expect(response.ok()).toBe(true);
+for (const [description, host] of [['unset', undefined], ['empty', '']] as const) {
+  test(`listens only on 127.0.0.1 when the listening address is ${description}`, async ({ request }) => {
+    await withHome(host, async url => {
+      const response = await request.get(`${url}/capture`);
+      expect(response.ok()).toBe(true);
+
+      const otherLoopback = new URL('/capture', url);
+      otherLoopback.hostname = '127.0.0.2';
+      await expect(request.get(otherLoopback.href, { timeout: 2000 })).rejects.toThrow('ECONNREFUSED');
+    });
   });
-});
+}
 
 test('saves and reopens a Capture on the configured listening address and port', async ({ page }) => {
   await withHome('::1', async url => {

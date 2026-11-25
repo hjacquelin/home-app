@@ -16,7 +16,9 @@ New-NetFirewallRule -DisplayName 'Home backend from Nginx Proxy Manager' `
   -LocalAddress $windowsLanIp -RemoteAddress $proxySourceIp -Profile Private
 ```
 
-From the Home checkout, build and start the app in a regular PowerShell. Use a fresh SQLite file and a stable VAPID key pair for acceptance. Follow the [Pixel reminders setup](../README.md#pixel-reminders) to create the key file.
+For first deployment acceptance, start with a fresh SQLite file before enabling reminders for regular use. For a repeat check on an existing deployment, Chrome shares its `https://app.home` push subscription across database changes. If reminders are enabled, use **Home** → **Disable reminders** in the usual Pixel app while the normal database is still running. Confirm the button reads **Enable reminders** and record that you need to restore reminders after the check.
+
+From the Home checkout, build and start the app in a regular PowerShell. Choose a fresh disposable SQLite path for each run and keep the same VAPID key pair. Follow the [Pixel reminders setup](../README.md#pixel-reminders) to create the key file.
 
 ```powershell
 npm ci
@@ -77,12 +79,13 @@ curl.exe --fail --cacert home-ca.crt https://app.home/api/reminders
 
 ## Physical Pixel acceptance
 
-Use the disposable database and the same VAPID keys throughout. In the applicable ticket under `.scratch/private-https-deployment/issues/`, record the date, Pixel model and Android version, network, and pass or fail for each check. Keep the physical results in a dedicated note apart from desktop or emulator results. Record any failure and its exact symptom.
+Use the disposable database and the same VAPID keys throughout acceptance. In the applicable ticket under `.scratch/private-https-deployment/issues/`, record the date, Pixel model and Android version, network, and pass or fail for each check. Keep the physical results in a dedicated note apart from desktop or emulator results. Record any failure and its exact symptom.
 
-1. Transfer the public `home-ca.cer` to the Pixel. In Settings, open **Security & privacy** → **More security settings** → **Encryption & credentials** → **Install a certificate** and choose **CA certificate**. Select the root file. [Pixel security settings](https://support.google.com/pixelphone/answer/2824802)
-2. Connect to home Wi-Fi and turn Tailscale off. Open `https://app.home` in Chrome and confirm there is no certificate warning. Install Home from Chrome and open it from its icon. Confirm a blank Capture opens. Save a disposable fragment, record its exact wording, and enable reminders.
+1. Skip this step if the Pixel already trusts the private CA root. Transfer the public `home-ca.cer` to the Pixel. In Settings, open **Security & privacy** → **More security settings** → **Encryption & credentials** → **Install a certificate** and choose **CA certificate**. Select the root file. [Pixel security settings](https://support.google.com/pixelphone/answer/2824802)
+2. Connect to home Wi-Fi and turn Tailscale off. Open `https://app.home` in Chrome and confirm there is no certificate warning. Install Home from Chrome if needed, then open it from its icon. Confirm a blank Capture opens. Save a disposable fragment, record its exact wording, and enable reminders.
 3. Turn Wi-Fi off, confirm cellular data is active, and turn Tailscale on. Open the same installed app and confirm access to `https://app.home` without a certificate warning. Open **Home** → **Library** → **Captures** and reopen the test Thread. Compare its wording with the original.
-4. Keep the current subscription enabled. Close Home, lock the Pixel, and stop the Windows service. Use the [existing reminder test](../README.md#pixel-reminders) to age the test activity by eight days and restart the service with the same disposable database, listener settings, and VAPID keys. On cellular with Tailscale still on, confirm the reminder arrives and tapping it opens the installed Home app. Restart Home again and check for duplicate delivery. Disable the test reminders before switching back to the normal database.
+4. Keep the current subscription enabled. Close Home, lock the Pixel, and stop the Windows service. Use the [existing reminder test](../README.md#pixel-reminders) to age the test activity by eight days and restart the service with the same disposable database, listener settings, and VAPID keys. On cellular with Tailscale still on, confirm the reminder arrives and tapping it opens the installed Home app. Restart Home again and check for duplicate delivery.
+5. While the disposable database is still running, choose **Home** → **Disable reminders** in the test app. Confirm the button reads **Enable reminders** and Home shows no subscription removal error. Restart Home with the normal database. If regular reminders were enabled before the check, reopen Home on the usual Pixel and choose **Enable reminders**. Confirm the button reads **Disable reminders**.
 
 ## Manual certificate renewal
 
