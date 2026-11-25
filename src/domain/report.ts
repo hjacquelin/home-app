@@ -1,0 +1,17 @@
+export function reportText(message: string | null, runId: string): string | null {
+  if (!message || message.length > 128_000) return null;
+
+  const trimmed = message.trim();
+  const fenced = /^```(?:json)?\s*\n([\s\S]+)\n```$/i.exec(trimmed);
+  try {
+    const result: unknown = JSON.parse(fenced?.[1] ?? trimmed);
+    if (!result || typeof result !== 'object') return null;
+    if (!('version' in result) || result.version !== 1) return null;
+    if (!('runId' in result) || result.runId !== runId) return null;
+    if (!('kind' in result) || result.kind !== 'report') return null;
+    if (!('reportMarkdown' in result) || typeof result.reportMarkdown !== 'string') return null;
+    return result.reportMarkdown.trim() ? result.reportMarkdown : null;
+  } catch {
+    return null;
+  }
+}

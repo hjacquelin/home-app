@@ -1,3 +1,4 @@
+import type { AiReport } from '../domain/ai.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
 import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
@@ -8,6 +9,25 @@ async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/library', { signal });
+
+export const getTopic = (id: string, signal: AbortSignal) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(id), { signal });
+
+export const runAiTask = (topicId: string, taskId: string) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/tasks/' + encodeURIComponent(taskId) + '/runs', {
+    method: 'POST',
+  });
+
+export const getPendingReports = (signal: AbortSignal) =>
+  readJson<AiReport[]>('/api/reports/pending', { signal });
+
+export const getReport = (id: string, signal: AbortSignal) =>
+  readJson<AiReport>('/api/reports/' + encodeURIComponent(id), { signal });
+
+export async function reviewReport(id: string): Promise<void> {
+  const response = await fetch('/api/reports/' + encodeURIComponent(id) + '/review', { method: 'POST' });
+  if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
+}
 
 export const revisitTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id) + '/revisit', {

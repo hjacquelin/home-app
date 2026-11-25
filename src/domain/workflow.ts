@@ -1,3 +1,5 @@
+import type { AiReport, TaskRun } from './ai.ts';
+
 export interface Capture {
   id: string;
   text: string;
@@ -18,9 +20,10 @@ export interface Task extends Capture {
   owner: TaskOwner;
   status: TaskStatus;
   completedAt: string | null;
+  run?: TaskRun;
 }
 
-export type ThreadEntry = ThreadNote | Task;
+export type ThreadEntry = ThreadNote | Task | AiReport;
 
 export interface Topic {
   id: string;

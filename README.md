@@ -18,6 +18,14 @@ On the PC's configured tailnet, check that its policy permits the intended Pixel
 
 On the Pixel, open the HTTPS address in Chrome and install Home from the browser menu. Open Home from its icon and confirm it starts on a blank Capture. Use Gboard's microphone in **Your thought**, save a fragment, and check that the Topic shows the original wording. Open **Home**, then **Captures** under **Library**, and verify the fragment opens again.
 
+## AI tasks in Paseo
+
+Home connects to the local Paseo daemon at `ws://127.0.0.1:6767/ws` and creates one Paseo workspace per Topic on first AI use. The repo defaults to the directory where Home runs. Set `HOME_PASEO_ENDPOINT` and `HOME_REPO_PATH` to override those defaults. Set `HOME_PASEO_PROJECT_ID` to choose a Paseo project explicitly, or let Paseo infer it from the repo. Set `HOME_PASEO_CODEX_MODEL` to override the daemon’s default Codex model.
+
+In a Topic, add an AI-owned task and choose **Run with AI**. Continue any questions or permission requests in the linked Paseo session. Home queues a validated report after the task completes. Open the report from Home or the Topic, then choose **Mark as reviewed** to return to that view.
+
+On the paired Pixel, open both **Open in Paseo** and **Open Paseo in browser** and verify they land on the same test session.
+
 ## Pixel reminders
 
 Run `npx --no-install web-push generate-vapid-keys` once from the PC. Save the generated keys in `data/home-reminders.env` on the PC and use the same pair across restarts. Use your contact email for `HOME_VAPID_SUBJECT`.

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
+import { AiStore } from './ai-store.ts';
 import { ReminderStore } from './reminder-store.ts';
 
 type EntrySave =
@@ -11,6 +12,7 @@ type EntrySave =
 
 export class WorkflowStore {
   private readonly database: DatabaseSync;
+  readonly ai: AiStore;
   readonly reminders: ReminderStore;
 
   constructor(databasePath: string) {
@@ -61,6 +63,7 @@ export class WorkflowStore {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
+    this.ai = new AiStore(this.database);
     this.reminders = new ReminderStore(this.database);
   }
 
@@ -194,7 +197,11 @@ export class WorkflowStore {
         CASE WHEN completed_at IS NULL THEN 'open' ELSE 'done' END AS status
       FROM tasks WHERE topic_id = ? ORDER BY created_at, rowid
     `).all(id) as unknown as Task[];
-    const thread = [...notes, ...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const task of tasks) {
+      const run = this.ai.taskRun(task.id);
+      if (run) task.run = run;
+    }
+    const thread = [...notes, ...tasks, ...this.ai.topicReports(id)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));

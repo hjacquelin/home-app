@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { AnchorHTMLAttributes, MouseEvent } from 'react';
 import type { CapturePreview, Topic } from '../domain/workflow.ts';
-import { completeTask, getLibrary, revisitTopic } from './api.ts';
+import { completeTask, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
+import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
@@ -36,6 +37,7 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
   return (
     <>
       <h1>Home</h1>
+      <HomeReviewQueue />
       <section className="library">
         <h2>Library</h2>
         <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
@@ -104,6 +106,8 @@ function TopicScreen({
   const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
   const [completingTask, setCompletingTask] = useState<string | null>(null);
   const [completionFailed, setCompletionFailed] = useState(false);
+  const [startingTask, setStartingTask] = useState<string | null>(null);
+  const [launchFailed, setLaunchFailed] = useState(false);
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -120,6 +124,28 @@ function TopicScreen({
     return () => controller.abort();
   }, [id, savedTopic]);
 
+  const hasOpenRun = Boolean(topic?.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run));
+  useEffect(() => {
+    if (!hasOpenRun || editing || completingTask || startingTask) return undefined;
+
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        setTopic(await getTopic(id, controller.signal));
+      } catch {
+        // A temporary disconnect leaves the last available Thread in view.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 2_000);
+      }
+    }
+    timer = setTimeout(refresh, 2_000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id, hasOpenRun, editing, completingTask, startingTask]);
+
   function finish(updated: Topic, message: string) {
     setTopic(updated);
     setNotice(message);
@@ -127,7 +153,7 @@ function TopicScreen({
   }
 
   async function markTaskDone(taskId: string) {
-    if (completingTask) return;
+    if (completingTask || startingTask) return;
     setCompletingTask(taskId);
     setCompletionFailed(false);
     setNotice('');
@@ -137,6 +163,20 @@ function TopicScreen({
       setCompletionFailed(true);
     } finally {
       setCompletingTask(null);
+    }
+  }
+
+  async function startTask(taskId: string) {
+    if (startingTask || completingTask) return;
+    setStartingTask(taskId);
+    setLaunchFailed(false);
+    setNotice('');
+    try {
+      setTopic(await runAiTask(id, taskId));
+    } catch {
+      setLaunchFailed(true);
+    } finally {
+      setStartingTask(null);
     }
   }
 
@@ -153,26 +193,29 @@ function TopicScreen({
       {notice && <p className="notice" role="status">{notice}</p>}
       <div className="topic-heading">
         <h1>{topic?.title ?? 'Capture'}</h1>
-        {topic && <button type="button" disabled={!!completingTask} onClick={() => setEditing('rename')}>Rename</button>}
+        {topic && <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('rename')}>Rename</button>}
       </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
+      {launchFailed && <p className="error" role="alert">Home couldn’t confirm the AI run. Try again.</p>}
       {completionFailed && <p className="error" role="alert">Home couldn’t confirm that the task was marked done. Try again.</p>}
       {topic && (
         <TopicThread
           entries={topic.thread}
           previousVisit={previousVisit}
           completingTask={completingTask}
+          startingTask={startingTask}
+          onRunTask={startTask}
           onMarkTaskDone={markTaskDone}
         />
       )}
       <div className="actions">
         {topic && (
           <>
-            <button type="button" disabled={!!completingTask} onClick={() => setEditing('reflection')}>Add a reflection</button>
-            <button type="button" disabled={!!completingTask} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
-            <button type="button" disabled={!!completingTask} onClick={() => setEditing('capture')}>Add a related Capture</button>
-            <button type="button" disabled={!!completingTask} onClick={() => setEditing('task')}>Add a task</button>
+            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('reflection')}>Add a reflection</button>
+            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
+            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('capture')}>Add a related Capture</button>
+            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('task')}>Add a task</button>
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
@@ -201,12 +244,15 @@ export function App() {
   }
 
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
+  const report = /^\/reports\/([^/]+)(\/from-topic)?$/.exec(location.path);
   const capture = location.path === '/capture';
   let screen;
   if (capture) {
     screen = <CaptureForm onSaved={topic => navigate('/topics/' + topic.id, topic)} />;
   } else if (topicId) {
     screen = <TopicScreen key={topicId} id={topicId} savedTopic={location.savedTopic} navigate={navigate} />;
+  } else if (report) {
+    screen = <ReportScreen key={report[0]} id={report[1]} fromTopic={Boolean(report[2])} navigate={navigate} />;
   } else if (location.path === '/library') {
     screen = <LibraryScreen navigate={navigate} />;
   } else {

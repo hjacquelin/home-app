@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { PaseoSdk } from './paseo-sdk.ts';
 import { createApp } from './app.ts';
 import { configureWebPush } from './web-push.ts';
 
@@ -7,6 +8,12 @@ const app = createApp({
   assetsPath: resolve('dist'),
   logger: true,
   reminders: configureWebPush(process.env),
+  ai: {
+    paseo: new PaseoSdk(process.env.HOME_PASEO_ENDPOINT ?? 'ws://127.0.0.1:6767/ws'),
+    repository: process.env.HOME_REPO_PATH ?? resolve('.'),
+    projectId: process.env.HOME_PASEO_PROJECT_ID,
+    model: process.env.HOME_PASEO_CODEX_MODEL,
+  },
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

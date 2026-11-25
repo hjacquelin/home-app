@@ -142,3 +142,17 @@ label[for="task-owner"] { margin-top: 12px; }
 .timeline .task::before { border-radius: 2px; background: #527480; }
 .timeline .reflection::before { border-radius: 2px; background: #777769; }
 .timeline .takeaway::before { border-radius: 1px; transform: rotate(45deg); background: #815c31; }
+
+.review-queue {
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #c6dbce;
+  border-left: 4px solid #368369;
+  border-radius: 10px;
+  background: #eef5ef;
+}
+
+.review-queue h2 { margin-top: 0; }
+.report-body { overflow-wrap: anywhere; }
+.report-body pre { overflow-x: auto; }
+.timeline .task > button { margin-right: 8px; }
