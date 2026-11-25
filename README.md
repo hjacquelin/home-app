@@ -26,6 +26,12 @@ In a Topic, add an AI-owned task and choose **Run with AI**. Continue any questi
 
 On the paired Pixel, open both **Open in Paseo** and **Open Paseo in browser** and verify they land on the same test session.
 
+## Wayfinder exploration
+
+Choose **Explore with Wayfinder** on a Capture and continue the interview in Paseo. Home saves a named map link in the Thread when Wayfinder returns its reference. Open the map there to read it and follow its child tickets. If the reference is unavailable, use **Link a Wayfinder map** and enter its exact tracker-relative path.
+
+Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the same repo as `HOME_REPO_PATH` by default. Use the persistent checkout where the tracker Markdown lives.
+
 ## Pixel reminders
 
 Run `npx --no-install web-push generate-vapid-keys` once from the PC. Save the generated keys in `data/home-reminders.env` on the PC and use the same pair across restarts. Use your contact email for `HOME_VAPID_SUBJECT`.

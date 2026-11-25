@@ -11,7 +11,7 @@ export function prepareResultDirectory(path: string): string {
   return realpathSync(directory);
 }
 
-export function publishedReport({ id, agentId, resultPath }: LaunchIntent): string | null {
+export function readPublishedResult({ id, resultPath }: Pick<LaunchIntent, 'id' | 'resultPath'>): string | null {
   if (!resultPath || !isAbsolute(resultPath) || basename(resultPath) !== id + '.json') return null;
   try {
     if (realpathSync(dirname(resultPath)) !== dirname(resultPath)) return null;
@@ -30,11 +30,15 @@ export function publishedReport({ id, agentId, resultPath }: LaunchIntent): stri
         offset += read;
       }
       if (offset !== actual.size) return null;
-      return reportText(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset)), id, agentId, true);
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
     } finally {
       closeSync(fd);
     }
   } catch {
     return null;
   }
+}
+
+export function publishedReport(launch: LaunchIntent): string | null {
+  return reportText(readPublishedResult(launch), launch.id, launch.agentId, true);
 }

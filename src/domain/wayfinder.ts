@@ -1,0 +1,21 @@
+import type { AiRunStatus, AiSession } from './ai.ts';
+
+export interface WayfinderRun {
+  id: string;
+  sourceCaptureId: string;
+  status: AiRunStatus | 'reference-unavailable' | 'no-map';
+  session: AiSession | null;
+}
+
+export interface WayfinderMap {
+  id: string;
+  kind: 'wayfinder-map';
+  sourceCaptureId: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface WayfinderDocument {
+  markdown: string;
+  captureUrl: string;
+}

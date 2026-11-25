@@ -9,6 +9,8 @@ import { InitiativeStore } from './initiative-store.ts';
 import { FocusStore } from './focus-store.ts';
 import { ThinkingStore } from './thinking-store.ts';
 
+import { WayfinderStore } from './wayfinder-store.ts';
+
 type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
   | { status: 'conflict' };
@@ -16,6 +18,7 @@ type EntrySave =
 export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly ai: AiStore;
+  readonly wayfinder: WayfinderStore;
   readonly thinking: ThinkingStore;
   readonly reminders: ReminderStore;
   private readonly initiatives: InitiativeStore;
@@ -70,6 +73,7 @@ export class WorkflowStore {
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
     this.ai = new AiStore(this.database);
+    this.wayfinder = new WayfinderStore(this.database);
     this.thinking = new ThinkingStore(this.database, this.ai);
     this.reminders = new ReminderStore(this.database);
     this.initiatives = new InitiativeStore(this.database);
@@ -238,13 +242,14 @@ export class WorkflowStore {
       const sourceCaptureId = sources.get(task.id);
       if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }
-    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id)]
+    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.wayfinder.thread(id)]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     const thinking = this.thinking.sessions(id);
-    return { ...topic, captures, thread, initiative: this.initiatives.get(id), ...(thinking.length ? { thinking } : {}) };
+    const wayfinder = this.wayfinder.sessions(id);
+    return { ...topic, captures, thread, initiative: this.initiatives.get(id), ...(thinking.length ? { thinking } : {}), ...(wayfinder.length ? { wayfinder } : {}) };
   }
 
   getLibrary(): Library {

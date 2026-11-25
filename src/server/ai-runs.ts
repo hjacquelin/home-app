@@ -11,6 +11,7 @@ export interface AiOptions {
   projectId?: string;
   model?: string;
   resultDirectory?: string;
+  wayfinderTracker?: string;
 }
 
 function sameSession(intent: LaunchIntent, address: SessionAddress | null): boolean {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
+import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runAiTask, startWayfinder } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
@@ -11,6 +11,7 @@ import { ReminderControls } from './reminder-settings.tsx';
 import { ThinkingForm, ThinkingResults } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
+import { WayfinderScreen } from './wayfinder.tsx';
 import { TopicThread } from './topic-thread.tsx';
 
 interface PageLocation {
@@ -101,7 +102,8 @@ function TopicScreen({
   const [approvingSpec, setApprovingSpec] = useState(false);
   const [decidingThinking, setDecidingThinking] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
-  const busy = completingTask !== null || startingTask !== null || approvingSpec || decidingThinking;
+  const [startingWayfinder, setStartingWayfinder] = useState(false);
+  const busy = startingWayfinder || completingTask !== null || startingTask !== null || approvingSpec || decidingThinking;
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -120,7 +122,8 @@ function TopicScreen({
 
   const hasOpenRun = Boolean(
     topic?.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run) ||
-    topic?.thinking?.some(session => session.status !== 'ready' && session.status !== 'unfinished'),
+    topic?.thinking?.some(session => session.status !== 'ready' && session.status !== 'unfinished') ||
+    topic?.wayfinder?.some(run => run.status !== 'completed' && run.status !== 'no-map'),
   );
   useEffect(() => {
     if (!hasOpenRun || editing || busy) return undefined;
@@ -177,6 +180,19 @@ function TopicScreen({
     }
   }
 
+  async function explore(captureId: string) {
+    if (busy) return;
+    setStartingWayfinder(true);
+    setLaunchFailed(false);
+    try {
+      setTopic(await startWayfinder(id, captureId, crypto.randomUUID()));
+    } catch {
+      setLaunchFailed(true);
+    } finally {
+      setStartingWayfinder(false);
+    }
+  }
+
   async function decide(id: string, decision: 'accept' | 'decline') {
     if (busy || !topic) return;
     setDecidingThinking(true);
@@ -229,6 +245,8 @@ function TopicScreen({
       {topic && (
         <TopicThread
           entries={topic.thread}
+          wayfinder={topic.wayfinder ?? []}
+          onWayfinder={explore}
           previousVisit={previousVisit}
           completingTask={completingTask}
           startingTask={startingTask}
@@ -281,12 +299,16 @@ export function App() {
 
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
   const report = /^\/reports\/([^/]+)(\/from-topic)?$/.exec(location.path);
+  const wayfinder = /^\/wayfinder\/([^/]+)(?:\/child\/([^/]+))?$/.exec(location.path);
   const capture = location.path === '/capture';
   let screen;
   if (capture) {
     screen = <CaptureForm onSaved={topic => navigate('/topics/' + topic.id, topic)} />;
   } else if (topicId) {
     screen = <TopicScreen key={topicId} id={topicId} savedTopic={location.savedTopic} navigate={navigate} />;
+  } else if (wayfinder) {
+    const child = wayfinder[2] ? new URLSearchParams('child=' + wayfinder[2]).get('child') ?? undefined : undefined;
+    screen = <WayfinderScreen key={wayfinder[0]} id={wayfinder[1]} child={child} />;
   } else if (report) {
     screen = <ReportScreen key={report[0]} id={report[1]} fromTopic={Boolean(report[2])} navigate={navigate} />;
   } else if (location.path === '/library' || location.path === '/library/initiatives') {

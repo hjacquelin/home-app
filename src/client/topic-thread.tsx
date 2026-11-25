@@ -4,6 +4,9 @@ import type { ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 
+import { WayfinderSession, wayfinderPath } from './wayfinder.tsx';
+import type { WayfinderRun } from '../domain/wayfinder.ts';
+
 const labels: Record<ThreadEntry['kind'], string> = {
   'original-capture': 'Original Capture',
   capture: 'Capture',
@@ -15,6 +18,7 @@ const labels: Record<ThreadEntry['kind'], string> = {
   'initiative-started': 'Initiative started',
   'initiative-linked': 'Initiative started',
   'spec-linked': 'Spec linked',
+  'wayfinder-map': 'Wayfinder map',
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -27,7 +31,7 @@ function entryAnchor(entry: ThreadEntry): string | undefined {
   }
 }
 
-export function TopicThread({ entries, previousVisit, completingTask, startingTask, busy, navigate, onRunTask, onMarkTaskDone, onStartInitiative, onThink }: {
+export function TopicThread({ entries, previousVisit, completingTask, startingTask, busy, navigate, onRunTask, onMarkTaskDone, onStartInitiative, onThink, wayfinder, onWayfinder }: {
   entries: ThreadEntry[];
   previousVisit: string | null;
   completingTask: string | null;
@@ -38,6 +42,8 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
   onMarkTaskDone: (taskId: string) => void;
   onStartInitiative: (captureId: string) => void;
   onThink: (captureId: string) => void;
+  wayfinder: WayfinderRun[];
+  onWayfinder: (captureId: string) => void;
 }) {
   useEffect(() => {
     const hash = window.location.hash;
@@ -83,14 +89,23 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
                   <p className="muted">{entry.reviewedAt ? 'Reviewed' : 'Awaiting review'}</p>
                 </>
               )}
-              {entry.kind !== 'initiative-linked' && entry.kind !== 'report' && (
+              {entry.kind !== 'initiative-linked' && entry.kind !== 'report' && entry.kind !== 'wayfinder-map' && (
                 <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">{entry.text}</p>
               )}
               {(entry.kind === 'original-capture' || entry.kind === 'capture') && (
                 <div className="actions">
                   <button type="button" disabled={busy} onClick={() => onThink(entry.id)}>Think it through with AI</button>
+                  {!wayfinder.some(run => run.sourceCaptureId === entry.id && run.status !== 'completed' && run.status !== 'no-map') &&
+                    <button type="button" disabled={busy} onClick={() => onWayfinder(entry.id)}>Explore with Wayfinder</button>}
                   <button type="button" disabled={busy || linkedCaptures.has(entry.id)}
                     onClick={() => onStartInitiative(entry.id)}>Start an Initiative</button>
+                </div>
+              )}
+              {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
+              {entry.kind === 'wayfinder-map' && (
+                <div className="actions">
+                  <a className="button" href={wayfinderPath(entry.id)}>{entry.text}</a>
+                  <a href={'#capture-' + entry.sourceCaptureId}>Source Capture</a>
                 </div>
               )}
               {(entry.kind === 'plan' || entry.kind === 'task') && entry.sourceCaptureId && (

@@ -1,0 +1,165 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { sessionLinks } from '../domain/ai.ts';
+import type { WayfinderMap, WayfinderRun } from '../domain/wayfinder.ts';
+import type { Capture } from '../domain/workflow.ts';
+import type { LaunchIntent, WorkspaceIntent } from './paseo-adapter.ts';
+import type { TrackerCheckout, trackerMap } from './wayfinder-tracker.ts';
+
+type MapReference = NonNullable<ReturnType<typeof trackerMap>>;
+interface Run {
+  id: string;
+  topicId: string;
+  sourceCaptureId: string;
+  context: string;
+  checkout: TrackerCheckout;
+  workspace: WorkspaceIntent;
+  agentId: string;
+  hostId: string | null;
+  model: string | null;
+  resultPath: string | null;
+  confirmed: boolean;
+  status: WayfinderRun['status'];
+  map: { path: string; identity: string; heading: string; createdAt: string } | null;
+}
+
+export class WayfinderStore {
+  private readonly db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS wayfinder_runs (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL REFERENCES topics(id),
+        capture_id TEXT NOT NULL REFERENCES captures(id),
+        intent TEXT NOT NULL,
+        host_id TEXT,
+        model TEXT,
+        confirmed INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'starting',
+        map_path TEXT,
+        map_identity TEXT,
+        map_title TEXT,
+        map_created_at TEXT,
+        tracker_root TEXT NOT NULL,
+        tracker_identity TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS wayfinder_one_active_capture ON wayfinder_runs(capture_id)
+        WHERE status NOT IN ('completed', 'no-map');
+      CREATE UNIQUE INDEX IF NOT EXISTS wayfinder_one_map_per_capture ON wayfinder_runs(capture_id, tracker_root, tracker_identity, map_path);
+      CREATE TABLE IF NOT EXISTS wayfinder_successful_turns (
+        run_id TEXT NOT NULL REFERENCES wayfinder_runs(id),
+        turn_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, turn_id)
+      ) STRICT;
+    `);
+  }
+
+  begin(id: string, topicId: string, capture: Capture, checkout: TrackerCheckout, directory?: string, model?: string) {
+    const intent = {
+      context: JSON.stringify({ capture }),
+      workspace: {
+        topicId: 'wayfinder:' + id, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
+        repository: checkout.root, projectId: null, title: 'Wayfinder exploration',
+      },
+      agentId: randomUUID(),
+      resultPath: directory ? join(directory, id + '.json') : null,
+    };
+    this.db.prepare(`
+      INSERT INTO wayfinder_runs (id, topic_id, capture_id, intent, tracker_root, tracker_identity, model)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    `).run(id, topicId, capture.id, JSON.stringify(intent), checkout.root, checkout.identity, model ?? null);
+    return this.run(id) ?? this.read('capture_id = ? AND status NOT IN (\'completed\', \'no-map\')', capture.id)[0];
+  }
+
+  private read(where: string, ...args: string[]): Run[] {
+    return this.db.prepare('SELECT * FROM wayfinder_runs WHERE ' + where + ' ORDER BY rowid')
+      .all(...args).map(row => ({
+        ...JSON.parse(String(row.intent)),
+        id: row.id, topicId: row.topic_id, sourceCaptureId: row.capture_id,
+        hostId: row.host_id, model: row.model, confirmed: row.confirmed === 1, status: row.status,
+        checkout: { root: row.tracker_root, identity: row.tracker_identity },
+        map: row.map_path ? {
+          path: row.map_path, identity: row.map_identity, heading: row.map_title, createdAt: row.map_created_at,
+        } : null,
+      }));
+  }
+
+  run(id: string): Run | undefined {
+    return this.read('id = ?', id)[0];
+  }
+
+  pending(): Run[] {
+    return this.read("status NOT IN ('completed', 'no-map')");
+  }
+
+  thread(topicId: string): WayfinderMap[] {
+    return this.read('topic_id = ? AND map_path IS NOT NULL', topicId).map(run => ({
+      id: run.id, kind: 'wayfinder-map', sourceCaptureId: run.sourceCaptureId,
+      createdAt: run.map!.createdAt, text: run.map!.heading,
+    }));
+  }
+
+  sessions(topicId: string): WayfinderRun[] {
+    return this.read('topic_id = ?', topicId).map(run => ({
+      id: run.id, sourceCaptureId: run.sourceCaptureId, status: run.status,
+      session: run.confirmed && run.hostId ? sessionLinks(run.hostId, run.agentId) : null,
+    }));
+  }
+
+  bind(run: Run, hostId: string, model: string): LaunchIntent {
+    this.db.prepare('UPDATE wayfinder_runs SET host_id = coalesce(host_id, ?), model = coalesce(model, ?) WHERE id = ?')
+      .run(hostId, model, run.id);
+    const saved = this.run(run.id)!;
+    if (saved.hostId !== hostId) throw new Error('The run belongs to another Paseo host.');
+    return {
+      id: saved.id, topicId: saved.topicId, taskId: saved.sourceCaptureId, task: 'Wayfinder exploration',
+      context: saved.context, workspaceId: saved.workspace.workspaceId, purpose: 'wayfinder',
+      resultPath: saved.resultPath, agentId: saved.agentId, hostId, model: saved.model!,
+    };
+  }
+
+  confirm(id: string) {
+    this.db.prepare('UPDATE wayfinder_runs SET confirmed = 1 WHERE id = ?').run(id);
+  }
+
+  status(id: string, status: WayfinderRun['status']) {
+    this.db.prepare(`
+      UPDATE wayfinder_runs SET status = ? WHERE id = ? AND status NOT IN ('completed', 'no-map')
+        AND NOT (status = 'reference-unavailable' AND ? = 'awaiting-reply')
+    `).run(status, id, status);
+  }
+
+  recordSuccess(id: string, turnId: string) {
+    this.db.prepare('INSERT OR IGNORE INTO wayfinder_successful_turns VALUES (?, ?)').run(id, turnId);
+  }
+
+  forgetSuccess(id: string, turnId: string) {
+    this.db.prepare('DELETE FROM wayfinder_successful_turns WHERE run_id = ? AND turn_id = ?').run(id, turnId);
+  }
+
+  successfulTurns(id: string): string[] {
+    return this.db.prepare('SELECT turn_id FROM wayfinder_successful_turns WHERE run_id = ?')
+      .all(id).map(row => String(row.turn_id));
+  }
+
+  saveMap(run: Run, checkout: TrackerCheckout, map: MapReference, at: string, relink = false): boolean {
+    const changed = this.db.prepare(`
+      UPDATE OR IGNORE wayfinder_runs
+      SET status = 'completed', tracker_root = ?, tracker_identity = ?, map_path = ?, map_identity = ?,
+        map_title = ?, map_created_at = coalesce(map_created_at, ?)
+      WHERE id = ? AND ((? = 1 AND map_path IS ?) OR (? = 0 AND status NOT IN ('completed', 'no-map')))
+    `).run(checkout.root, checkout.identity, map.path, map.identity, map.heading, at,
+      run.id, Number(relink), run.map?.path ?? null, Number(relink)).changes;
+    if (!changed && !relink) {
+      const existing = this.db.prepare(`
+        SELECT id FROM wayfinder_runs WHERE capture_id = ? AND tracker_root = ? AND tracker_identity = ? AND map_path = ?
+      `).get(run.sourceCaptureId, checkout.root, checkout.identity, map.path);
+      if (existing && existing.id !== run.id) this.status(run.id, 'completed');
+      return Boolean(existing);
+    }
+    return Boolean(changed);
+  }
+}

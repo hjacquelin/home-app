@@ -2,6 +2,8 @@ import { createPaseoClient, type PaseoClient } from '@getpaseo/client';
 import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, WorkspaceIntent } from './paseo-adapter.ts';
 import { PaseoTranscript } from './paseo-transcript.ts';
 
+import { wayfinderPrompt } from './wayfinder-prompt.ts';
+
 function taskPrompt(intent: LaunchIntent): string {
   const result = {
     version: 1, kind: 'report', runId: intent.id,
@@ -195,7 +197,8 @@ export class PaseoSdk implements PaseoAdapter {
       labels: { 'home-run': intent.id },
       config: { provider: 'codex/' + intent.model },
       title: intent.task.slice(0, 100),
-      prompt: intent.purpose === 'think' ? thinkingPrompt(intent) : taskPrompt(intent),
+      prompt: intent.purpose === 'wayfinder' ? wayfinderPrompt(intent) :
+        intent.purpose === 'think' ? thinkingPrompt(intent) : taskPrompt(intent),
     });
     const workspaceId = agent.workspaceId ?? (await agent.refresh())?.agent.workspaceId;
     if (!workspaceId) throw new Error('Paseo did not identify the session workspace.');
