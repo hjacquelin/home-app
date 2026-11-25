@@ -1,0 +1,32 @@
+{
+  "name": "home-personal-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "node src/server/main.ts",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "test:mutation": "fallow mutation src/domain/capture.ts --config .fallow-mutation.json"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "fastify": "5.12.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.3",
+    "@types/react": "19.3.2",
+    "@types/react-dom": "19.3.0",
+    "fallow": "3.48.0",
+    "typescript": "6.0.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  }
+}

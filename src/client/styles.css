@@ -1,0 +1,125 @@
+:root {
+  font: 16px/1.45 system-ui, sans-serif;
+  color: #202b29;
+  background: #e8eeeb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  max-width: 450px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  background: #f9faf8;
+}
+
+header, main { padding: 16px 20px; }
+
+header {
+  display: flex;
+  min-height: 77px;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #d9e2de;
+}
+
+header strong { font-size: 1.25rem; }
+h1 { margin: 0 0 16px; font-size: 1.75rem; line-height: 1.15; }
+h2 { margin: 12px 0 8px; font-size: 1.05rem; }
+p { margin: 8px 0 14px; }
+h1, p, .preview { overflow-wrap: anywhere; }
+.muted, time { color: #4b5c56; }
+button, textarea { font: inherit; }
+
+button, .button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border: 1px solid #c6d7d0;
+  border-radius: 9px;
+  background: #fff;
+  color: #184c3c;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  border-color: #185944;
+  background: #185944;
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 3px solid #368369;
+  outline-offset: 2px;
+}
+
+button:disabled {
+  border-color: #c6d7d0;
+  background: #edf0ee;
+  color: #4b5c56;
+  cursor: default;
+}
+
+label { display: block; margin-bottom: 8px; }
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid #9db6aa;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.notice, .error {
+  margin: 0 0 12px;
+  padding: 12px;
+  border-radius: 10px;
+}
+
+.notice { background: #e6f1eb; color: #185944; }
+.error { margin-top: 12px; background: #fff0eb; color: #8b2b21; }
+.library { border-top: 1px solid #d9e2de; padding-top: 4px; }
+.previews { padding: 0; margin: 0; list-style: none; }
+.preview { display: block; width: 100%; margin: 7px 0; }
+.preview strong { display: block; }
+.wording { white-space: pre-wrap; }
+
+.timeline {
+  margin: 0;
+  padding: 0 0 0 12px;
+  list-style: none;
+}
+
+.timeline li {
+  position: relative;
+  padding: 0 0 14px 18px;
+  border-left: 2px solid #c6d7d0;
+}
+
+.timeline li::before {
+  position: absolute;
+  top: 5px;
+  left: -6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #50826e;
+  content: "";
+}
+
+.timeline time { display: block; font-size: .8rem; }
+.timeline p { margin-bottom: 0; }
