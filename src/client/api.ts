@@ -14,6 +14,20 @@ export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/libra
 export const getTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id), { signal });
 
+export const startThinking = (topicId: string, captureId: string, includedTopicIds: string[], requestId: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/thinking`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ includedTopicIds, requestId }),
+  });
+
+export const decideThinking = (topicId: string, sessionId: string, decision: 'accept' | 'decline') =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/thinking/${encodeURIComponent(sessionId)}/decision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+
 export const runAiTask = (topicId: string, taskId: string) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/tasks/' + encodeURIComponent(taskId) + '/runs', {
     method: 'POST',

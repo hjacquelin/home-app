@@ -7,6 +7,8 @@ import { registerFocus } from './focus.ts';
 import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
 import { registerInitiatives } from './initiatives.ts';
+import { registerThinking } from './thinking.ts';
+import { workspaceProvisioner } from './paseo-workspace.ts';
 
 interface AppOptions {
   databasePath: string;
@@ -129,12 +131,15 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Task not found.' });
   });
 
-  const stopAiRuns = registerAiRuns(app, store, now, ai);
+  const provisionWorkspace = ai && workspaceProvisioner(ai.paseo, store.ai);
+  const stopAiRuns = registerAiRuns(app, store, now, ai, provisionWorkspace);
+  const stopThinking = registerThinking(app, store, now, validRequestId, ai, provisionWorkspace);
   registerInitiatives(app, store, now, repoPath);
   registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
+    stopThinking();
     await stopAiRuns();
     store.close();
   });

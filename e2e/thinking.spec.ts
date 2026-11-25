@@ -1,0 +1,35 @@
+import { randomUUID } from 'node:crypto';
+import { expect } from '@playwright/test';
+import { test } from './fixtures.ts';
+
+test('starts thinking from a Capture and approves a proposed AI task without running it', async ({ page, paseo }) => {
+  const saved = await page.request.post('/api/captures', {
+    data: { text: 'The back gate needs a new hinge.', requestId: randomUUID() },
+  });
+  const related = await page.request.post('/api/captures', {
+    data: { text: 'The outside hardware is brass.', requestId: randomUUID() },
+  });
+  const { id } = await saved.json();
+  await page.goto('/topics/' + id);
+  await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  await expect(paseo.launches).toHaveLength(0);
+  await page.getByLabel('The outside hardware is brass.').check();
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect.poll(() => paseo.launches.length).toBe(1);
+  const { id: runId, agentId } = paseo.launches[0];
+  expect(paseo.launches[0].context).toContain((await related.json()).id);
+  paseo.emit(agentId, {
+    status: 'turn-ended', agentId, turnId: 'proposal', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId, kind: 'task', text: 'Compare brass hinges.', owner: 'ai' }),
+  });
+
+  const thinking = page.getByRole('region', { name: 'AI thinking' });
+  const thread = page.getByRole('region', { name: 'Thread' });
+  await expect(thinking.getByText('Compare brass hinges.')).toBeVisible();
+  await expect(thread.getByText('Compare brass hinges.')).toHaveCount(0);
+  await thinking.getByRole('button', { name: 'Approve task' }).click();
+  await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
+  await expect(thread.getByRole('link', { name: 'Source Capture' })).toHaveAttribute('href', /^#capture-/);
+  await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
+  expect(paseo.launches).toHaveLength(1);
+});

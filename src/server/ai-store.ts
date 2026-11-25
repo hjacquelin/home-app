@@ -91,11 +91,7 @@ export class AiStore {
       if (current && current.status !== 'unfinished') return { status: 'existing', run: current };
 
       const title = topic.title ?? topic.captures[0]?.text.slice(0, 80) ?? 'Home Topic';
-      this.database.prepare(`
-        INSERT INTO ai_workspaces (topic_id, workspace_id, repository, project_id, title) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(topic_id) DO NOTHING
-      `).run(topic.id, 'wks_' + randomBytes(8).toString('hex'), config.repository, config.projectId ?? null, title);
-      const workspace = this.workspace(topic.id)!;
+      const workspace = this.reserveWorkspace(topic, config);
       const id = randomUUID();
       const run: RunIntent = {
         id, topicId: topic.id, taskId: task.id, task: task.text, agentId: randomUUID(),
@@ -119,14 +115,26 @@ export class AiStore {
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {
     return this.transaction(() => {
-      const workspace = this.workspace(run.topicId);
-      if (!workspace || (workspace.hostId && workspace.hostId !== hostId)) {
-        throw new Error('The Topic belongs to a different Paseo host.');
-      }
-      this.database.prepare('UPDATE ai_workspaces SET host_id = ? WHERE topic_id = ?').run(hostId, run.topicId);
+      this.bindWorkspace(run.topicId, hostId);
       this.database.prepare('UPDATE ai_runs SET host_id = ?, model = ? WHERE id = ?').run(hostId, model, run.id);
       return { ...run, hostId, model };
     });
+  }
+
+  reserveWorkspace(topic: Topic, config: AiConfiguration): Workspace {
+    const title = topic.title ?? topic.captures[0]?.text.slice(0, 80) ?? 'Home Topic';
+    this.database.prepare(`
+      INSERT INTO ai_workspaces (topic_id, workspace_id, repository, project_id, title) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(topic_id) DO NOTHING
+    `).run(topic.id, 'wks_' + randomBytes(8).toString('hex'), config.repository, config.projectId ?? null, title);
+    return this.workspace(topic.id)!;
+  }
+
+  bindWorkspace(topicId: string, hostId: string): void {
+    const updated = this.database.prepare(`
+      UPDATE ai_workspaces SET host_id = ? WHERE topic_id = ? AND (host_id IS NULL OR host_id = ?)
+    `).run(hostId, topicId, hostId);
+    if (!updated.changes) throw new Error('The Topic belongs to a different Paseo host.');
   }
 
   workspace(topicId: string): Workspace | undefined {

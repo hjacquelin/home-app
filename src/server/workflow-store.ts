@@ -7,6 +7,7 @@ import { AiStore } from './ai-store.ts';
 import { ReminderStore } from './reminder-store.ts';
 import { InitiativeStore } from './initiative-store.ts';
 import { FocusStore } from './focus-store.ts';
+import { ThinkingStore } from './thinking-store.ts';
 
 type EntrySave =
   | { status: 'created' | 'replayed'; topic: Topic }
@@ -15,6 +16,7 @@ type EntrySave =
 export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly ai: AiStore;
+  readonly thinking: ThinkingStore;
   readonly reminders: ReminderStore;
   private readonly initiatives: InitiativeStore;
   readonly focus: FocusStore;
@@ -68,6 +70,7 @@ export class WorkflowStore {
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
     this.ai = new AiStore(this.database);
+    this.thinking = new ThinkingStore(this.database, this.ai);
     this.reminders = new ReminderStore(this.database);
     this.initiatives = new InitiativeStore(this.database);
     this.focus = new FocusStore(this.database);
@@ -228,15 +231,20 @@ export class WorkflowStore {
         CASE WHEN completed_at IS NULL THEN 'open' ELSE 'done' END AS status
       FROM tasks WHERE topic_id = ? ORDER BY created_at, rowid
     `).all(id) as unknown as Task[];
+    const sources = this.thinking.taskSources(id);
     for (const task of tasks) {
       const run = this.ai.taskRun(task.id);
       if (run) task.run = run;
+      const sourceCaptureId = sources.get(task.id);
+      if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }
-    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id)]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
-    return { ...topic, captures, thread, initiative: this.initiatives.get(id) };
+    const thinking = this.thinking.sessions(id);
+    return { ...topic, captures, thread, initiative: this.initiatives.get(id), ...(thinking.length ? { thinking } : {}) };
   }
 
   getLibrary(): Library {

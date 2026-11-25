@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
-import type { LaunchIntent } from './paseo-adapter.ts';
+import type { LaunchIntent, RunObservation } from './paseo-adapter.ts';
 import type { Topic } from '../domain/workflow.ts';
 
 class LostResponsePaseo extends FakePaseo {
@@ -23,10 +23,10 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
   let topicUrl: string;
   let runUrl: string;
   return {
-    async replayOpen() {
+    async replayOpen(status: RunObservation['status']) {
       for (let replay = 0; replay < 2; replay++) {
         await this.restart();
-        expect(await this.task()).toMatchObject({ status: 'open' });
+        await expect.poll(this.task).toMatchObject({ status: 'open', run: { status } });
         expect(await this.pending()).toEqual([]);
       }
     },
@@ -140,8 +140,17 @@ it.each(['awaiting-reply', 'awaiting-permission', 'canceled', 'failed', 'ambiguo
       const run = await home.launch();
       const report = JSON.stringify({ version: 1, kind: 'report', runId: run.id, reportMarkdown: 'The brass hinge fits.' });
       if (state === 'awaiting-reply' || state === 'awaiting-permission') {
+        if (state === 'awaiting-permission') {
+          writeFileSync(run.resultPath! + '.tmp', JSON.stringify({
+            version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'The brass hinge fits.',
+          }));
+          renameSync(run.resultPath! + '.tmp', run.resultPath!);
+        }
         paseo.emit(run.agentId, { status: state });
       } else {
+        if (state !== 'ambiguous') {
+          paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
+        }
         await home.disconnect();
         paseo.emit(run.agentId, {
           status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn',
@@ -149,7 +158,9 @@ it.each(['awaiting-reply', 'awaiting-permission', 'canceled', 'failed', 'ambiguo
           finalMessage: state === 'missing' ? null : state === 'invalid' ? 'Invalid report' : report,
         });
       }
-      await home.replayOpen();
+      const expected = state === 'canceled' || state === 'failed' ? 'unfinished'
+        : state === 'awaiting-permission' ? state : 'awaiting-reply';
+      await home.replayOpen(expected);
     } finally {
       await home.close();
     }
@@ -173,7 +184,7 @@ it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpubl
       };
       writeFileSync(run.resultPath! + '.tmp', JSON.stringify(result));
       if (fault !== 'unpublished') renameSync(run.resultPath! + '.tmp', run.resultPath!);
-      await home.replayOpen();
+      await home.replayOpen('awaiting-reply');
     } finally {
       await home.close();
     }

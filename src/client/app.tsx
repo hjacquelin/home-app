@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
+import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
 import { InitiativeForm, InitiativeSpecAction } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
+import { ThinkingForm, ThinkingResults } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { TopicThread } from './topic-thread.tsx';
@@ -91,14 +92,16 @@ function TopicScreen({
   const [topic, setTopic] = useState<Topic | null>(savedTopic ?? null);
   const [previousVisit, setPreviousVisit] = useState(savedTopic?.lastRevisitedAt ?? null);
   const [failed, setFailed] = useState(false);
-  const [editing, setEditing] = useState<TopicEdit | 'capture' | 'link-spec' | { captureId: string } | null>(null);
+  const [editing, setEditing] = useState<TopicEdit | 'capture' | 'link-spec' | { captureId: string } | { thinkingCaptureId: string } | null>(null);
   const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
   const [completingTask, setCompletingTask] = useState<string | null>(null);
   const [completionFailed, setCompletionFailed] = useState(false);
   const [startingTask, setStartingTask] = useState<string | null>(null);
   const [launchFailed, setLaunchFailed] = useState(false);
   const [approvingSpec, setApprovingSpec] = useState(false);
-  const busy = completingTask !== null || startingTask !== null || approvingSpec;
+  const [decidingThinking, setDecidingThinking] = useState(false);
+  const [decisionFailed, setDecisionFailed] = useState(false);
+  const busy = completingTask !== null || startingTask !== null || approvingSpec || decidingThinking;
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -115,7 +118,10 @@ function TopicScreen({
     return () => controller.abort();
   }, [id, savedTopic]);
 
-  const hasOpenRun = Boolean(topic?.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run));
+  const hasOpenRun = Boolean(
+    topic?.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run) ||
+    topic?.thinking?.some(session => session.status !== 'ready' && session.status !== 'unfinished'),
+  );
   useEffect(() => {
     if (!hasOpenRun || editing || busy) return undefined;
 
@@ -171,6 +177,23 @@ function TopicScreen({
     }
   }
 
+  async function decide(id: string, decision: 'accept' | 'decline') {
+    if (busy || !topic) return;
+    setDecidingThinking(true);
+    setDecisionFailed(false);
+    setNotice('');
+    const result = topic.thinking?.find(session => session.id === id)?.result;
+    try {
+      const updated = await decideThinking(topic.id, id, decision);
+      finish(updated, decision === 'decline' ? 'Suggestion declined.' :
+        result?.kind === 'plan' ? 'Plan saved.' : result?.kind === 'completion' ? 'Task marked done.' : 'Task added.');
+    } catch {
+      setDecisionFailed(true);
+    } finally {
+      setDecidingThinking(false);
+    }
+  }
+
   const cancel = () => setEditing(null);
   if (editing === 'capture') {
     return <CaptureForm topicId={id} onSaved={updated => finish(updated, 'Capture saved.')} onCancel={cancel} />;
@@ -179,6 +202,10 @@ function TopicScreen({
     return <InitiativeForm topicId={id} onSaved={updated => finish(updated, 'Spec linked.')} onCancel={cancel} />;
   }
   if (editing && typeof editing === 'object') {
+    if ('thinkingCaptureId' in editing) {
+      return <ThinkingForm topicId={id} captureId={editing.thinkingCaptureId}
+        onStarted={updated => finish(updated, '')} onCancel={cancel} />;
+    }
     return <InitiativeForm topicId={id} captureId={editing.captureId}
       onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
   }
@@ -197,6 +224,8 @@ function TopicScreen({
       {!failed && !topic && <p role="status">Loading Topic…</p>}
       {launchFailed && <p className="error" role="alert">Home couldn’t confirm the AI run. Try again.</p>}
       {completionFailed && <p className="error" role="alert">Home couldn’t confirm that the task was marked done. Try again.</p>}
+      {decisionFailed && <p className="error" role="alert">Home couldn’t save your decision. Try again.</p>}
+      {topic && <ThinkingResults topic={topic} busy={busy} onDecision={decide} />}
       {topic && (
         <TopicThread
           entries={topic.thread}
@@ -208,6 +237,7 @@ function TopicScreen({
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
           onStartInitiative={captureId => setEditing({ captureId })}
+          onThink={thinkingCaptureId => setEditing({ thinkingCaptureId })}
         />
       )}
       <div className="actions">

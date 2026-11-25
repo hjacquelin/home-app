@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { reportText } from '../domain/report.ts';
 import type { RecoverableRun } from './ai-store.ts';
-import type { LaunchIntent, PaseoAdapter, RunObservation, SessionAddress } from './paseo-adapter.ts';
+import type { LaunchIntent, PaseoAdapter, RunObservation, SessionAddress, WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedReport } from './paseo-result-file.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
@@ -17,10 +17,12 @@ function sameSession(intent: LaunchIntent, address: SessionAddress | null): bool
   return address?.hostId === intent.hostId && address.agentId === intent.agentId && address.workspaceId === intent.workspaceId;
 }
 
-export function registerAiRuns(app: FastifyInstance, store: WorkflowStore, now: () => Date, config?: AiOptions) {
+export function registerAiRuns(
+  app: FastifyInstance, store: WorkflowStore, now: () => Date, config?: AiOptions,
+  provisionWorkspace?: (workspace: WorkspaceIntent) => Promise<void>,
+) {
   const observers = new Map<string, () => void>();
   const inFlight = new Map<string, Promise<void>>();
-  const workspaceCreates = new Map<string, Promise<void>>();
   let recoveryTimer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
@@ -61,7 +63,7 @@ export function registerAiRuns(app: FastifyInstance, store: WorkflowStore, now: 
   }
 
   function reconcile(run: RecoverableRun): Promise<void> | undefined {
-    if (!config || stopping) return;
+    if (!config || !provisionWorkspace || stopping) return;
     const { paseo } = config;
     const mustConfirm = !run.sessionConfirmed || run.status === 'launch-uncertain';
     if (!mustConfirm && observers.has(run.id)) return;
@@ -74,18 +76,7 @@ export function registerAiRuns(app: FastifyInstance, store: WorkflowStore, now: 
         if (stopping) return;
         if (run.hostId && hostId !== run.hostId) throw new Error('The run belongs to a different Paseo host.');
         const launch = store.ai.bindLaunch(run, hostId, run.model ?? await paseo.defaultModel());
-        const workspace = store.ai.workspace(run.topicId)!;
-        if (!workspace.established) {
-          let creating = workspaceCreates.get(run.topicId);
-          if (!creating) {
-            creating = paseo.createWorkspace(workspace).then(id => {
-              if (id !== workspace.workspaceId) throw new Error('Paseo returned a different workspace.');
-              store.ai.confirmWorkspace(workspace);
-            }).finally(() => workspaceCreates.delete(run.topicId));
-            workspaceCreates.set(run.topicId, creating);
-          }
-          await creating;
-        }
+        await provisionWorkspace(store.ai.workspace(run.topicId)!);
 
         let found = false;
         if (mustConfirm && run.hostId) {
