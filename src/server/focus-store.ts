@@ -10,7 +10,10 @@ interface FocusRow {
 }
 
 export class FocusStore {
-  constructor(private readonly database: DatabaseSync) {
+  private readonly database: DatabaseSync;
+
+  constructor(database: DatabaseSync) {
+    this.database = database;
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS active_topic (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

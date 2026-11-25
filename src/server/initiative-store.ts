@@ -24,7 +24,10 @@ const selectInitiative = `
 `;
 
 export class InitiativeStore {
-  constructor(private readonly database: DatabaseSync) {
+  private readonly database: DatabaseSync;
+
+  constructor(database: DatabaseSync) {
+    this.database = database;
     database.exec(`
       CREATE TABLE IF NOT EXISTS initiatives (
         topic_id TEXT PRIMARY KEY REFERENCES topics(id),
