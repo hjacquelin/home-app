@@ -5,6 +5,7 @@ import { configureWebPush } from './web-push.ts';
 
 const app = createApp({
   databasePath: process.env.HOME_DATABASE_PATH ?? resolve('data', 'home.sqlite'),
+  repoPath: process.env.HOME_REPO_PATH,
   assetsPath: resolve('dist'),
   logger: true,
   reminders: configureWebPush(process.env),

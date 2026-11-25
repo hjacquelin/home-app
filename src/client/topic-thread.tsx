@@ -1,5 +1,8 @@
+import { useEffect } from 'react';
 import { reportPath, runStatuses, SessionLinks } from './ai-reports.tsx';
 import type { ThreadEntry } from '../domain/workflow.ts';
+import { SpecLink } from './initiative-controls.tsx';
+import { PageLink, type Navigate } from './page-link.tsx';
 
 const labels: Record<ThreadEntry['kind'], string> = {
   'original-capture': 'Original Capture',
@@ -8,22 +11,44 @@ const labels: Record<ThreadEntry['kind'], string> = {
   takeaway: 'Takeaway',
   task: 'Task',
   report: 'AI report',
+  'initiative-started': 'Initiative started',
+  'initiative-linked': 'Initiative started',
+  'spec-linked': 'Spec linked',
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function TopicThread({ entries, previousVisit, completingTask, startingTask, onRunTask, onMarkTaskDone }: {
+function entryAnchor(entry: ThreadEntry): string | undefined {
+  switch (entry.kind) {
+    case 'task': return 'task-' + entry.id;
+    case 'original-capture':
+    case 'capture': return 'capture-' + entry.id;
+  }
+}
+
+export function TopicThread({ entries, previousVisit, completingTask, startingTask, busy, navigate, onRunTask, onMarkTaskDone, onStartInitiative }: {
   entries: ThreadEntry[];
   previousVisit: string | null;
   completingTask: string | null;
+  busy: boolean;
   startingTask: string | null;
   onRunTask: (taskId: string) => void;
+  navigate: Navigate;
   onMarkTaskDone: (taskId: string) => void;
+  onStartInitiative: (captureId: string) => void;
 }) {
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#task-') || hash.startsWith('#capture-')) {
+      document.getElementById(hash.slice(1))?.focus();
+    }
+  }, []);
+
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
   const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
   const latest = additions.at(-1);
   const pending = entries.filter(entry => entry.kind === 'report').filter(report => !report.reviewedAt);
+  const linkedCaptures = new Set(entries.flatMap(entry => entry.kind === 'initiative-linked' ? [entry.sourceCaptureId] : []));
   const countText = newCount === 1 ? '1 new entry' : newCount ? `${newCount} new entries` : 'No new entries';
   const summary = previousVisit ? `${countText} since your last visit.` :
     newCount ? `${newCount} ${newCount === 1 ? 'addition' : 'additions'} to this Topic.` : 'No additions yet.';
@@ -42,18 +67,39 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
         <h2>Thread</h2>
         <ol className="timeline">
           {entries.map(entry => (
-            <li key={entry.id} className={entry.kind}>
+            <li
+              key={entry.id}
+              className={entry.kind}
+              id={entryAnchor(entry)}
+              tabIndex={entryAnchor(entry) ? -1 : undefined}
+            >
               <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
               <strong>{labels[entry.kind]}</strong>
-              {entry.kind === 'report' ? (
+              {entry.kind === 'report' && (
                 <>
                   <a className="button preview" href={reportPath(entry.id, true)}>{entry.title}</a>
                   <p className="muted">{entry.reviewedAt ? 'Reviewed' : 'Awaiting review'}</p>
                 </>
-              ) : (
-                <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">
-                  {entry.text}
-                </p>
+              )}
+              {entry.kind !== 'initiative-linked' && entry.kind !== 'report' && (
+                <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">{entry.text}</p>
+              )}
+              {(entry.kind === 'original-capture' || entry.kind === 'capture') && (
+                <div className="actions">
+                  <button type="button" disabled={busy || linkedCaptures.has(entry.id)}
+                    onClick={() => onStartInitiative(entry.id)}>Start an Initiative</button>
+                </div>
+              )}
+              {(entry.kind === 'initiative-started' || entry.kind === 'initiative-linked' || entry.kind === 'spec-linked') && (
+                <div className="actions">
+                  {entry.kind === 'initiative-started' && (
+                    <PageLink className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`} navigate={navigate}>Source Capture</PageLink>
+                  )}
+                  {entry.kind === 'initiative-linked' && (
+                    <PageLink className="button" href={'/topics/' + entry.initiativeTopicId} navigate={navigate}>{entry.text}</PageLink>
+                  )}
+                  {entry.specReference && <SpecLink topicId={entry.initiativeTopicId} reference={entry.specReference} />}
+                </div>
               )}
               {entry.kind === 'task' && (
                 <>
@@ -63,7 +109,7 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
                   )}
                   {entry.run?.session && <SessionLinks session={entry.run.session} />}
                   {entry.status === 'open' && entry.owner === 'ai' && (!entry.run || entry.run.status === 'unfinished') && (
-                    <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => onRunTask(entry.id)}>
+                    <button type="button" disabled={busy} onClick={() => onRunTask(entry.id)}>
                       {startingTask === entry.id ? 'Starting…' : 'Run with AI'}
                     </button>
                   )}
@@ -72,7 +118,7 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
                       type="button"
                       aria-label={'Mark done for ' + entry.text}
                       onClick={() => onMarkTaskDone(entry.id)}
-                      disabled={Boolean(completingTask || startingTask)}
+                      disabled={busy}
                     >
                       {completingTask === entry.id ? 'Marking done…' : 'Mark done'}
                     </button>

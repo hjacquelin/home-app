@@ -1,4 +1,5 @@
 import type { AiReport } from '../domain/ai.ts';
+import type { Focus } from '../domain/focus.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
 import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
@@ -28,6 +29,16 @@ export async function reviewReport(id: string): Promise<void> {
   const response = await fetch('/api/reports/' + encodeURIComponent(id) + '/review', { method: 'POST' });
   if (!response.ok) throw new Error('Home request failed (' + response.status + ')');
 }
+
+export const getFocus = (signal: AbortSignal) => readJson<Focus>('/api/focus', { signal });
+
+export const getActiveTopic = (signal: AbortSignal) =>
+  readJson<{ activeTopicId: string | null }>('/api/active-topic', { signal });
+
+export const setTopicActive = (id: string, active: boolean) =>
+  readJson<{ activeTopicId: string | null }>('/api/topics/' + encodeURIComponent(id) + '/active', {
+    method: active ? 'PUT' : 'DELETE',
+  });
 
 export const revisitTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id) + '/revisit', {
@@ -68,6 +79,23 @@ export const completeTask = (topicId: string, taskId: string) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/tasks/' + encodeURIComponent(taskId) + '/complete', {
     method: 'POST',
   });
+
+export const startInitiative = (topicId: string, captureId: string, title: string, summary: string, specReference: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/initiative`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, summary, specReference }),
+  });
+
+export const linkInitiativeSpec = (topicId: string, reference: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/spec`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reference }),
+  });
+
+export const approveInitiativeSpec = (topicId: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/spec/approve`, { method: 'POST' });
 
 export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });
 

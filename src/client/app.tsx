@@ -1,36 +1,20 @@
 import { useEffect, useState } from 'react';
-import type { AnchorHTMLAttributes, MouseEvent } from 'react';
-import type { CapturePreview, Topic } from '../domain/workflow.ts';
+import type { Topic, TopicPreview } from '../domain/workflow.ts';
+import { ActiveTopicControl } from './active-topic-control.tsx';
 import { completeTask, getLibrary, getTopic, revisitTopic, runAiTask } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
+import { HomeFocus } from './home-focus.tsx';
+import { InitiativeForm, InitiativeSpecAction } from './initiative-controls.tsx';
+import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { TopicThread } from './topic-thread.tsx';
 
-type Navigate = (path: string, savedTopic?: Topic) => void;
-
 interface PageLocation {
   path: string;
   savedTopic?: Topic;
-}
-
-function PageLink({
-  href,
-  navigate,
-  onClick,
-  ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; navigate: Navigate }) {
-  function follow(event: MouseEvent<HTMLAnchorElement>) {
-    onClick?.(event);
-    if (event.defaultPrevented || event.button !== 0 ||
-        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate(href);
-  }
-
-  return <a {...props} href={href} onClick={follow} />;
 }
 
 function HomeScreen({ navigate }: { navigate: Navigate }) {
@@ -38,46 +22,51 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
     <>
       <h1>Home</h1>
       <HomeReviewQueue />
-      <section className="library">
-        <h2>Library</h2>
-        <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
+      <HomeFocus navigate={navigate} />
+      <section className="library" aria-labelledby="library-heading">
+        <h2 id="library-heading">Library</h2>
+        <div className="library-links">
+          <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
+          <PageLink href="/library/initiatives" navigate={navigate} className="button preview">Initiatives</PageLink>
+        </div>
       </section>
       <ReminderControls />
     </>
   );
 }
 
-function LibraryScreen({ navigate }: { navigate: Navigate }) {
-  const [captures, setCaptures] = useState<CapturePreview[] | null>(null);
+function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'captures' | 'initiatives' }) {
+  const [previews, setPreviews] = useState<TopicPreview[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const heading = section === 'captures' ? 'Captures' : 'Initiatives';
 
   useEffect(() => {
     const controller = new AbortController();
     void getLibrary(controller.signal)
-      .then(library => setCaptures(library.captures))
+      .then(library => setPreviews(library[section]))
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [section]);
 
   return (
     <>
-      <h1>Captures</h1>
-      {failed && <p className="error" role="alert">Home couldn’t load your Captures.</p>}
-      {!failed && !captures && <p role="status">Loading Captures…</p>}
-      {captures?.length === 0 && <p className="muted">No Captures yet.</p>}
-      {captures && captures.length > 0 && (
+      <h1>{heading}</h1>
+      {failed && <p className="error" role="alert">Home couldn’t load your {heading}.</p>}
+      {!failed && !previews && <p role="status">Loading {heading}…</p>}
+      {previews?.length === 0 && <p className="muted">No {heading} yet.</p>}
+      {previews && previews.length > 0 && (
         <ul className="previews">
-          {captures.map(capture => (
-            <li key={capture.topicId}>
+          {previews.map(preview => (
+            <li key={preview.topicId}>
               <PageLink
                 className="button preview"
-                href={'/topics/' + capture.topicId}
+                href={'/topics/' + preview.topicId}
                 navigate={navigate}
               >
-                {capture.title && <strong>{capture.title}</strong>}
-                <span className="wording">{capture.preview}</span>
+                {preview.title && <strong>{preview.title}</strong>}
+                <span className="wording">{preview.preview}</span>
               </PageLink>
             </li>
           ))}
@@ -102,12 +91,14 @@ function TopicScreen({
   const [topic, setTopic] = useState<Topic | null>(savedTopic ?? null);
   const [previousVisit, setPreviousVisit] = useState(savedTopic?.lastRevisitedAt ?? null);
   const [failed, setFailed] = useState(false);
-  const [editing, setEditing] = useState<TopicEdit | 'capture' | null>(null);
+  const [editing, setEditing] = useState<TopicEdit | 'capture' | 'link-spec' | { captureId: string } | null>(null);
   const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
   const [completingTask, setCompletingTask] = useState<string | null>(null);
   const [completionFailed, setCompletionFailed] = useState(false);
   const [startingTask, setStartingTask] = useState<string | null>(null);
   const [launchFailed, setLaunchFailed] = useState(false);
+  const [approvingSpec, setApprovingSpec] = useState(false);
+  const busy = completingTask !== null || startingTask !== null || approvingSpec;
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -126,7 +117,7 @@ function TopicScreen({
 
   const hasOpenRun = Boolean(topic?.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run));
   useEffect(() => {
-    if (!hasOpenRun || editing || completingTask || startingTask) return undefined;
+    if (!hasOpenRun || editing || busy) return undefined;
 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -144,7 +135,7 @@ function TopicScreen({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id, hasOpenRun, editing, completingTask, startingTask]);
+  }, [id, hasOpenRun, editing, busy]);
 
   function finish(updated: Topic, message: string) {
     setTopic(updated);
@@ -153,7 +144,7 @@ function TopicScreen({
   }
 
   async function markTaskDone(taskId: string) {
-    if (completingTask || startingTask) return;
+    if (busy) return;
     setCompletingTask(taskId);
     setCompletionFailed(false);
     setNotice('');
@@ -167,7 +158,7 @@ function TopicScreen({
   }
 
   async function startTask(taskId: string) {
-    if (startingTask || completingTask) return;
+    if (busy) return;
     setStartingTask(taskId);
     setLaunchFailed(false);
     setNotice('');
@@ -184,6 +175,13 @@ function TopicScreen({
   if (editing === 'capture') {
     return <CaptureForm topicId={id} onSaved={updated => finish(updated, 'Capture saved.')} onCancel={cancel} />;
   }
+  if (editing === 'link-spec') {
+    return <InitiativeForm topicId={id} onSaved={updated => finish(updated, 'Spec linked.')} onCancel={cancel} />;
+  }
+  if (editing && typeof editing === 'object') {
+    return <InitiativeForm topicId={id} captureId={editing.captureId}
+      onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
+  }
   if (editing && topic) {
     return <TopicEditForm topic={topic} edit={editing} onSaved={finish} onCancel={cancel} />;
   }
@@ -193,7 +191,7 @@ function TopicScreen({
       {notice && <p className="notice" role="status">{notice}</p>}
       <div className="topic-heading">
         <h1>{topic?.title ?? 'Capture'}</h1>
-        {topic && <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('rename')}>Rename</button>}
+        {topic && <button type="button" disabled={busy} onClick={() => setEditing('rename')}>Rename</button>}
       </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
@@ -206,16 +204,24 @@ function TopicScreen({
           completingTask={completingTask}
           startingTask={startingTask}
           onRunTask={startTask}
+          busy={busy}
+          navigate={navigate}
           onMarkTaskDone={markTaskDone}
+          onStartInitiative={captureId => setEditing({ captureId })}
         />
       )}
       <div className="actions">
         {topic && (
           <>
-            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('reflection')}>Add a reflection</button>
-            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
-            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('capture')}>Add a related Capture</button>
-            <button type="button" disabled={Boolean(completingTask || startingTask)} onClick={() => setEditing('task')}>Add a task</button>
+            <button type="button" disabled={busy} onClick={() => setEditing('reflection')}>Add a reflection</button>
+            <button type="button" disabled={busy} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
+            <button type="button" disabled={busy} onClick={() => setEditing('capture')}>Add a related Capture</button>
+            <button type="button" disabled={busy} onClick={() => setEditing('task')}>Add a task</button>
+            {topic.initiative && (
+              <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy} approving={approvingSpec} onApproving={setApprovingSpec}
+                onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
+            )}
+            <ActiveTopicControl topicId={topic.id} />
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
@@ -235,12 +241,12 @@ export function App() {
   }, []);
 
   function navigate(path: string, savedTopic?: Topic) {
-    if (path !== location.path) {
+    if (path !== window.location.pathname + window.location.hash) {
       window.history.pushState(null, '', path);
       window.scrollTo(0, 0);
     }
 
-    setLocation({ path, savedTopic });
+    setLocation({ path: window.location.pathname, savedTopic });
   }
 
   const topicId = /^\/topics\/([^/]+)$/.exec(location.path)?.[1];
@@ -253,8 +259,9 @@ export function App() {
     screen = <TopicScreen key={topicId} id={topicId} savedTopic={location.savedTopic} navigate={navigate} />;
   } else if (report) {
     screen = <ReportScreen key={report[0]} id={report[1]} fromTopic={Boolean(report[2])} navigate={navigate} />;
-  } else if (location.path === '/library') {
-    screen = <LibraryScreen navigate={navigate} />;
+  } else if (location.path === '/library' || location.path === '/library/initiatives') {
+    const section = location.path === '/library' ? 'captures' : 'initiatives';
+    screen = <LibraryScreen key={section} navigate={navigate} section={section} />;
   } else {
     screen = <HomeScreen navigate={navigate} />;
   }

@@ -3,8 +3,10 @@ import Fastify from 'fastify';
 import type { FastifyReply } from 'fastify';
 import { captureText } from '../domain/capture.ts';
 import { registerAiRuns, type AiOptions } from './ai-runs.ts';
+import { registerFocus } from './focus.ts';
 import { registerReminders, type ReminderOptions } from './reminders.ts';
 import { WorkflowStore } from './workflow-store.ts';
+import { registerInitiatives } from './initiatives.ts';
 
 interface AppOptions {
   databasePath: string;
@@ -13,6 +15,7 @@ interface AppOptions {
   logger?: boolean;
   reminders?: ReminderOptions;
   ai?: AiOptions;
+  repoPath?: string;
 }
 
 interface CaptureBody {
@@ -28,7 +31,7 @@ function validRequestId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 }
 
-export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders, ai }: AppOptions) {
+export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders, ai, repoPath = process.cwd() }: AppOptions) {
   const app = Fastify({ logger });
   const store = new WorkflowStore(databasePath);
   app.addHook('onRequest', async (request, reply) => {
@@ -127,6 +130,8 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   });
 
   const stopAiRuns = registerAiRuns(app, store, now, ai);
+  registerInitiatives(app, store, now, repoPath);
+  registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     await stopReminders();
@@ -136,7 +141,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }
