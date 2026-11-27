@@ -29,7 +29,7 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
     expect(launch.json().thread).toHaveLength(1);
     const run = paseo.launches[0]!;
     await app.close();
-    write('.scratch/actual/map.md', '# Same title\n\nLabels: wayfinder:map\n\n[Child](issues/01-child.md)');
+    write('.scratch/actual/map.md', '# Same title\r\n\r\nLabel: wayfinder:map\r\n\r\n[Child](issues/01-child.md)');
     write('.scratch/actual/issues/01-child.md', '# Child');
     writeFileSync(run.resultPath!, JSON.stringify({ version: 1, runId: run.id, agentId: run.agentId, kind: 'wayfinder_map', path: '.scratch/actual/map.md' }));
     app = createApp(options);

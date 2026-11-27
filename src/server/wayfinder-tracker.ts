@@ -67,7 +67,7 @@ export function trackerMap(checkout: TrackerCheckout, input: unknown) {
   if (!mapPathPattern.test(path)) return null;
   const document = trackerMarkdown(checkout, path);
   const heading = document?.markdown.match(/^# +(.+?)\s*$/m)?.[1];
-  if (!heading || !document || !/^Labels:[^\S\r\n]*wayfinder:map[^\S\r\n]*\r?$/m.test(document.markdown)) return null;
+  if (!heading || !document || !/^Labels?:[^\S\r\n]*wayfinder:map[^\S\r\n]*\r?$/m.test(document.markdown)) return null;
   return { ...document, path, heading };
 }
 
