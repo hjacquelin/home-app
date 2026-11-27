@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { PaseoBrowserOrigin } from '../domain/ai.ts';
 import type { CapturePreview, Library, Task, TaskOwner, ThreadNote, Topic, TopicNoteKind } from '../domain/workflow.ts';
 import { AiStore } from './ai-store.ts';
 import { ReminderStore } from './reminder-store.ts';
@@ -27,7 +28,7 @@ export class WorkflowStore {
   private readonly initiatives: InitiativeStore;
   readonly focus: FocusStore;
 
-  constructor(databasePath: string) {
+  constructor(databasePath: string, draftBrowser?: PaseoBrowserOrigin) {
     if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
 
     this.database = new DatabaseSync(databasePath, { timeout: 5000 });
@@ -75,7 +76,7 @@ export class WorkflowStore {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
-    this.ai = new AiStore(this.database);
+    this.ai = new AiStore(this.database, draftBrowser);
     this.wayfinder = new WayfinderStore(this.database);
     this.thinking = new ThinkingStore(this.database, this.ai);
     this.reminders = new ReminderStore(this.database);

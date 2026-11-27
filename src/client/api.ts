@@ -165,22 +165,3 @@ export const getUsageReview = (id: string, signal: AbortSignal) =>
 
 export const createUsageReviewTasks = (id: string, taskIds: string[]) =>
   postUsageReview<UsageReview>('runs/' + encodeURIComponent(id) + '/tasks', { taskIds });
-
-export interface TicketProposal {
-  revision: string;
-  tickets: { filename: string; markdown: string }[];
-}
-
-export async function getTicketProposal(topicId: string, signal: AbortSignal): Promise<TicketProposal | null> {
-  const response = await fetch('/api/topics/' + encodeURIComponent(topicId) + '/ticket-drafting/proposal', { signal });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error('Home couldn’t load the ticket proposal.');
-  return response.json() as Promise<TicketProposal>;
-}
-
-export const publishTicketProposal = (topicId: string, revision: string) =>
-  readJson<Topic>('/api/topics/' + encodeURIComponent(topicId) + '/ticket-drafting/proposal', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision }),
-  });

@@ -5,7 +5,7 @@ import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runTi
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
-import { InitiativeForm, InitiativeSpecAction, TicketProposalReview } from './initiative-controls.tsx';
+import { InitiativeForm, InitiativeSpecAction } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
 import { AiContextForm, ThinkingResults } from './thinking-controls.tsx';
@@ -267,7 +267,7 @@ function TopicScreen({
         />
       )}
       {topic?.thread.some(entry => entry.kind === 'task' && entry.ticketDraft && entry.status === 'open') && (
-        <TicketProposalReview topicId={id} onPublished={updated => finish(updated, 'Implementation tickets published.')} />
+        <p>Review and approve the ticket proposal in its Paseo session.</p>
       )}
       <div className="actions">
         {topic && (

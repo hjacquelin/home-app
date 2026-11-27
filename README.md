@@ -53,9 +53,15 @@ Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the 
 
 ## Draft Initiative tickets
 
-The installed Paseo Codex provider offers Default Permissions, Auto-review, and Full Access. Each allows filesystem writes, and the SDK does not provide a way for Home to enforce a draft session without tracker write authority. Home blocks **Run with AI** for ticket drafting on this adapter.
+Ticket drafting uses a separate Paseo host. The regular Home daemon can still run ordinary AI tasks. Codex's read-only settings apply to the provider process. Enforce the boundary on the draft host as well, since daemon tools can have their own write access. Use a container, VM, or separate account with an isolated checkout. Keep the real tracker, Home database, and tracker credentials out of its write reach. Disable Paseo delegation, plugin tools, and external tracker tools on the draft host, and prevent the drafting process from calling Home or controlling either Paseo daemon. Verify those restrictions after a session resumes. [Paseo provider options](https://paseo.sh/docs/sdk/provider-options)
 
-With an adapter that isolates drafts from tracker writes, link and approve the Spec in the Initiative and choose **Draft implementation tickets** and **Run with AI**. Review the breakdown in Paseo, then review and approve the exact proposal in Home. Home publishes the approved files to the local Markdown tracker and links the report, tickets, and session in the Initiative Thread. The publisher requires the repository to declare the supported Markdown layout in `docs/agents/issue-tracker.md`.
+Pair the draft host with your Paseo client and connect Home to it over a private, trusted connection. Set `HOME_PASEO_DRAFT_ENDPOINT` to its WebSocket URL, `HOME_PASEO_DRAFT_HOST_ID` to its server ID, and `HOME_PASEO_DRAFT_PROJECTS` to a JSON object that maps each real repository path to its isolated checkout. For a password-protected daemon, supply its password to Home through `HOME_PASEO_DRAFT_PASSWORD`. If the host serves its own Paseo web UI, set `HOME_PASEO_DRAFT_BROWSER_ORIGIN` to its HTTP or HTTPS origin for browser session links. Keep the approved Spec and tracker instructions readable in the isolated checkout. An optional `projectId` selects the corresponding project on the draft host.
+
+```json
+{"C:/Projects/Gate":{"repository":"/draft/gate","projectId":"<draft-paseo-project-id>"}}
+```
+
+In Home, link and approve the Spec, then choose **Draft implementation tickets** and **Run with AI**. Open the session in Paseo, review or revise the proposal there, and send its exact `Approve tickets <hash>` command as a standalone reply. Home publishes that revision to the Initiative's local Markdown tracker and links the report, tickets, and session in the Thread. If Home disconnects during approval, it can recover the approval when Paseo retains a completed turn in its timeline. The real repository must declare the supported tracker layout in `docs/agents/issue-tracker.md`.
 
 Dedicated repos can be configured before the Initiative's first AI run. Set `HOME_INITIATIVE_PROJECTS` to a JSON object keyed by the Initiative's Topic ID (the last part of its Home URL). Each entry takes an absolute `repository` path and an optional Paseo `projectId`. For example, `{"<topic-id>":{"repository":"C:/Projects/Gate","projectId":"<paseo-project-id>"}}`. An Initiative without an entry uses the Home repo and project defaults.
 

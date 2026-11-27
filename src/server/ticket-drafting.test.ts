@@ -1,19 +1,55 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { PaseoAgentHandle } from '@getpaseo/client';
 import { expect, test } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
+import { PaseoTranscript } from './paseo-transcript.ts';
+
+test('Paseo transcript distinguishes a submitted approval from provider and assistant text', async () => {
+  const text = 'Approve tickets ' + 'a'.repeat(64);
+  const agent = {
+    id: 'agent',
+    timeline: { refetch: async () => ({
+      agentId: 'agent', agent: { workspaceId: 'workspace' }, epoch: 1,
+      entries: [
+        { turnId: 'proposal', seqEnd: 1, item: { type: 'assistant_message', text } },
+        { turnId: 'echo', seqEnd: 2, item: { type: 'user_message', text, messageId: 'provider' } },
+        { turnId: 'approval', seqEnd: 3, item: { type: 'user_message', text, messageId: 'submitted', clientMessageId: 'submitted' } },
+        { turnId: 'approval', seqEnd: 4, item: { type: 'assistant_message', text: 'Acknowledged.' }, turnMetrics: [{ type: 'model' }] },
+        { turnId: 'canceled', seqEnd: 5, item: { type: 'user_message', text, messageId: 'canceled', clientMessageId: 'canceled' } },
+      ],
+    }) },
+  } as unknown as PaseoAgentHandle;
+  const transcript = new PaseoTranscript(agent, 'workspace');
+  const messages = await transcript.finalMessages(new Set(['approval', 'echo', 'proposal']), true);
+  expect([...messages.keys()]).toEqual(['proposal', 'approval']);
+  expect(messages.get('proposal')?.user).toBeUndefined();
+  expect(messages.get('approval')?.user?.text).toBe(text);
+  const recovered = await transcript.finalMessages(new Set(), true, new Set());
+  expect([...recovered.keys()]).toEqual(['approval']);
+  expect(recovered.get('approval')?.user?.text).toBe(text);
+  expect((await transcript.finalMessages(new Set(), true, new Set(['approval']))).size).toBe(0);
+});
 
 test('ticket drafting requires an approved Spec and an explicit AI launch', async () => {
   const repository = mkdtempSync(join(tmpdir(), 'home-ticket-test-'));
-  const paseo = new FakePaseo();
+  const normalPaseo = new FakePaseo();
+  const paseo = new class extends FakePaseo {
+    override async hostId() { return 'isolated-host'; }
+  }();
   const databasePath = join(repository, 'home.sqlite');
   const dedicated = join(repository, 'dedicated');
   mkdirSync(join(dedicated, 'docs', 'agents'), { recursive: true });
-  writeFileSync(join(dedicated, 'docs/agents/issue-tracker.md'), '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md');
-  const ai = { paseo, repository, resultDirectory: join(repository, 'results'),
+  const trackerInstructions = join(dedicated, 'docs/agents/issue-tracker.md');
+  const trackerMarkdown = '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md';
+  writeFileSync(trackerInstructions, trackerMarkdown);
+  const ai = { paseo: normalPaseo, repository, resultDirectory: join(repository, 'results'),
+    draftHost: { paseo, browser: { hostId: 'isolated-host', origin: 'http://127.0.0.1:6768' },
+      projects: { [dedicated]: { repository: '/draft/gate', projectId: 'isolated-gate-project' } } },
     initiativeProjects: {} as Record<string, { repository: string; projectId: string }> };
   let app = createApp({ databasePath, ai });
   try {
@@ -35,11 +71,12 @@ test('ticket drafting requires an approved Spec and an explicit AI launch', asyn
     expect(paseo.launches[0]).toMatchObject({ ticketDraft: { specReference: 'https://example.com/spec' } });
     expect((await run()).statusCode).toBe(202);
     expect(paseo.launches).toHaveLength(1);
-    expect(paseo.workspaces).toMatchObject([{ repository: dedicated, projectId: 'gate-project' }]);
+    expect(paseo.workspaces).toMatchObject([{ repository: '/draft/gate', projectId: 'isolated-gate-project' }]);
+    expect(normalPaseo.launches).toHaveLength(0);
     const launch = paseo.launches[0];
-    const finish = (turnId: string, result: object) => paseo.emit(launch.agentId, {
+    const finish = (turnId: string, result: object, userMessage?: string) => paseo.emit(launch.agentId, {
       status: 'turn-ended', agentId: launch.agentId, turnId, outcome: 'completed',
-      finalMessage: JSON.stringify({ version: 1, runId: launch.id, agentId: launch.agentId, ...result }),
+      finalMessage: '\n\n---\n\n' + JSON.stringify({ version: 1, runId: launch.id, agentId: launch.agentId, ...result }), userMessage,
     });
     finish('proposal', { kind: 'report', reportMarkdown: 'Please approve the proposal.' });
     expect((await app.inject('/api/reports/pending')).json()).toEqual([]);
@@ -50,7 +87,8 @@ test('ticket drafting requires an approved Spec and an explicit AI launch', asyn
     finish('forged', { kind: 'published_tickets', reportMarkdown: 'Approved.', tickets: [reference] });
     expect((await app.inject('/api/reports/pending')).json()).toEqual([]);
     const proposalUrl = base + '/ticket-drafting/proposal';
-    const approve = (revision: string) => app.inject({ method: 'POST', url: proposalUrl, payload: { revision } });
+    const approve = (body: string) => 'Approve tickets ' + createHash('sha256')
+      .update(JSON.stringify([['01-repair.md', body]])).digest('hex');
 
     const tickets = [{ number: '01', slug: 'repair', markdown }];
     for (const invalid of [
@@ -60,25 +98,49 @@ test('ticket drafting requires an approved Spec and an explicit AI launch', asyn
       [{ slug: 'repair', markdown, number: 2 }],
     ]) {
       finish(randomUUID(), { kind: 'ticket_proposal', tickets: invalid });
-      expect((await app.inject(proposalUrl)).statusCode).toBe(404);
+      finish(randomUUID(), { kind: 'report' }, approve(invalid[0].markdown));
+      expect(existsSync(join(dedicated, reference))).toBe(false);
     }
     finish('first', { kind: 'ticket_proposal', tickets });
-    const first = (await app.inject(proposalUrl)).json();
-    finish('second', { kind: 'ticket_proposal', tickets: [{ ...tickets[0], markdown: markdown + '\nUse brass.' }] });
-    const second = (await app.inject(proposalUrl)).json();
-    expect(second.revision).not.toBe(first.revision);
-    expect((await approve(first.revision)).statusCode).toBe(409);
+    const revised = markdown + '\nUse brass.';
+    finish('second', { kind: 'ticket_proposal', tickets: [{ ...tickets[0], markdown: revised }] });
+    finish('stale', { kind: 'report' }, approve(markdown));
+    finish('assistant-only', { kind: 'approval', text: approve(revised) });
+    finish('bad-command', { kind: 'ticket_proposal', tickets, approvalCommand: approve(revised) });
+    expect((await app.inject({ method: 'POST', url: proposalUrl, payload: { revision: approve(revised) } })).statusCode).toBe(404);
     expect(existsSync(join(dedicated, reference))).toBe(false);
 
     await app.close();
+    finish('approved', { kind: 'acknowledgment' }, approve(revised));
+    writeFileSync(trackerInstructions, '# Temporarily unavailable');
     app = createApp({ databasePath, ai });
-    expect((await approve(second.revision)).statusCode).toBe(200);
-    expect((await approve(second.revision)).statusCode).toBe(200);
+    await app.ready();
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      await expect.poll(() => database.prepare('SELECT approval_turn_id FROM ticket_proposals WHERE run_id = ?')
+        .get(launch.id)?.approval_turn_id).toBe('approved');
+    } finally {
+      database.close();
+    }
+    expect(existsSync(join(dedicated, reference))).toBe(false);
+    await app.close();
+    writeFileSync(trackerInstructions, trackerMarkdown);
+    app = createApp({ databasePath, ai });
     const reopened = (await app.inject(base)).json();
     const report = reopened.thread.find((entry: { kind: string }) => entry.kind === 'report');
-    expect(report).toMatchObject({ session: { nativeUrl: expect.stringContaining(launch.agentId) } });
+    expect(report).toMatchObject({ session: {
+      nativeUrl: 'paseo://h/isolated-host/agent/' + launch.agentId,
+      browserUrl: 'http://127.0.0.1:6768/h/isolated-host/agent/' + launch.agentId,
+    } });
     expect(report.tickets).toEqual([{ label: '01-repair.md', href: '/api/reports/' + launch.id + '/tickets/0' }]);
-    expect((await app.inject(report.tickets[0].href)).body).toBe(markdown + '\nUse brass.');
+    expect((await app.inject(report.tickets[0].href)).body).toBe(revised);
+    expect((await app.inject('/api/reports/pending')).json()).toHaveLength(1);
+    const task = (await app.inject({ method: 'POST', url: base + '/tasks',
+      payload: { text: 'Inspect the gate', owner: 'ai', requestId: randomUUID() },
+    })).json().thread.at(-1);
+    expect((await app.inject({ method: 'POST', url: base + '/tasks/' + task.id + '/runs' })).statusCode).toBe(202);
+    expect(normalPaseo.workspaces).toMatchObject([{ repository: dedicated, projectId: 'gate-project' }]);
+    expect(normalPaseo.launches[0].workspaceId).not.toBe(launch.workspaceId);
   } finally {
     await app.close();
 

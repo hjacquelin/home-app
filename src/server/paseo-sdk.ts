@@ -63,19 +63,21 @@ function usageReviewPrompt(intent: LaunchIntent): string {
 }
 
 export class PaseoSdk implements PaseoAdapter {
-  // The installed Codex provider offers workspace-write and full-access modes.
-  // The SDK has no enforceable read-only session configuration or tracker-tool deny list.
-  readonly supportsIsolatedTicketDrafts = false;
+  readonly supportsIsolatedTicketDrafts: boolean;
   private readonly client: PaseoClient;
+  private readonly isolatedHostId?: string;
 
-  constructor(endpoint: string) {
-    this.client = createPaseoClient({ url: endpoint, connectTimeoutMs: 5_000 });
+  constructor(endpoint: string, isolatedHostId?: string, password?: string) {
+    this.isolatedHostId = isolatedHostId;
+    this.supportsIsolatedTicketDrafts = Boolean(isolatedHostId);
+    this.client = createPaseoClient({ url: endpoint, connectTimeoutMs: 5_000, password });
   }
 
   async hostId(): Promise<string> {
     await this.client.connect();
     const host = (await this.client.hosts.list()).self;
     if (!host) throw new Error('The configured Paseo host did not identify itself.');
+    if (this.isolatedHostId && host.serverId !== this.isolatedHostId) throw new Error('The isolated Paseo host ID changed.');
     return host.serverId;
   }
 
@@ -106,17 +108,22 @@ export class PaseoSdk implements PaseoAdapter {
     let failed = false;
     let scheduled = false;
     let reconciling = false;
+    let recoverDraftHistory = Boolean(intent.ticketDraft);
 
     async function sync() {
       const revision = lifecycleRevision;
       const knownTurns = new Set([...pending, ...(recovery?.successfulTurns() ?? [])]);
-      const messages = await transcript.finalMessages(knownTurns);
+      const checked = recoverDraftHistory ? new Set(recovery?.checkedDraftTurns?.()) : undefined;
+      const messages = await transcript.finalMessages(knownTurns, Boolean(intent.ticketDraft), checked);
       const snapshot = (await agent.refresh())?.agent;
       if (!observing || revision !== lifecycleRevision || snapshot?.workspaceId !== intent.workspaceId) return;
-      for (const [turnId, { text }] of messages) {
+      recoverDraftHistory = false;
+      for (const [turnId, { assistant, user }] of messages) {
         if (!observing) return;
+        if (!assistant && !user) continue;
         pending.delete(turnId);
-        listener({ status: 'turn-ended', agentId: intent.agentId, turnId, outcome: 'completed', finalMessage: text });
+        if (!knownTurns.has(turnId)) listener({ status: 'turn-succeeded', agentId: intent.agentId, turnId });
+        listener({ status: 'turn-ended', agentId: intent.agentId, turnId, outcome: 'completed', finalMessage: assistant?.text ?? null, userMessage: user?.text });
       }
       if (!observing) return;
       if (snapshot.pendingPermissions.length) listener({ status: 'awaiting-permission' });
@@ -156,10 +163,12 @@ export class PaseoSdk implements PaseoAdapter {
       switch (event.type) {
         case 'replacement':
           transcript.reset();
+          recoverDraftHistory = Boolean(intent.ticketDraft);
           lifecycleRevision++;
           schedule();
           break;
         case 'subscription_restored':
+          recoverDraftHistory = Boolean(intent.ticketDraft);
           lifecycleRevision++;
           schedule();
           break;
@@ -225,7 +234,10 @@ export class PaseoSdk implements PaseoAdapter {
       agentId: intent.agentId,
       idempotencyKey: 'home:run:' + intent.id,
       labels: { 'home-run': intent.id },
-      config: { provider: 'codex/' + intent.model },
+      config: {
+        provider: 'codex/' + intent.model,
+        ...(intent.ticketDraft && { options: { sandbox_mode: 'read-only', approval_policy: 'never', web_search: 'disabled' } }),
+      },
       title: intent.task.slice(0, 100),
       prompt: intent.purpose === 'wayfinder' ? wayfinderPrompt(intent)
         : intent.purpose === 'usage-review' ? usageReviewPrompt(intent)

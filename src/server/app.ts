@@ -37,7 +37,7 @@ function validRequestId(value: unknown): value is string {
 
 export function createApp({ databasePath, now = () => new Date(), assetsPath, logger = false, reminders, ai, repoPath = process.cwd() }: AppOptions) {
   const app = Fastify({ logger });
-  const store = new WorkflowStore(databasePath);
+  const store = new WorkflowStore(databasePath, ai?.draftHost?.browser);
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/')) return;
 

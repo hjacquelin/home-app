@@ -36,7 +36,8 @@ export function localImplementationTracker(repository: string): TrackerCheckout 
 export function ticketProposal(message: string | null, launch: LaunchIntent, checkout: TrackerCheckout): TicketProposal | null {
   if (!message || message.length > 128_000) return null;
   let result;
-  try { result = JSON.parse(message); } catch { return null; }
+  const payload = message.trim().replace(/^---[^\S\r\n]*\r?\n\s*/, '');
+  try { result = JSON.parse(payload); } catch { return null; }
   if (result?.version !== 1 || result.runId !== launch.id || result.agentId !== launch.agentId ||
       result.kind !== 'ticket_proposal' || !Array.isArray(result.tickets) || !result.tickets.length || result.tickets.length > 99) return null;
   const tickets: DraftTicket[] = [];
@@ -61,11 +62,18 @@ export function ticketProposal(message: string | null, launch: LaunchIntent, che
     slugs.add(ticket.slug);
     tickets.push({ filename: number + '-' + ticket.slug + '.md', markdown });
   }
-  return { revision: proposalRevision(checkout, tickets), tickets };
+  const proposal = { revision: proposalRevision(checkout, tickets), tickets };
+  if (result.approvalCommand !== undefined && result.approvalCommand !== ticketApprovalCommand(proposal)) return null;
+  return proposal;
 }
 
 function proposalRevision(checkout: TrackerCheckout, tickets: DraftTicket[]): string {
   return createHash('sha256').update(JSON.stringify([checkout.root, checkout.identity, tickets])).digest('hex');
+}
+
+export function ticketApprovalCommand(proposal: TicketProposal): string {
+  const payload = proposal.tickets.map(({ filename, markdown }) => [filename, markdown]);
+  return 'Approve tickets ' + createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export function publishTickets(checkout: TrackerCheckout, runId: string, proposal: TicketProposal): string[] {
@@ -109,11 +117,14 @@ export function ticketDraftInstructions(intent: LaunchIntent): string[] {
   return [
     '/to-tickets ' + intent.ticketDraft!.specReference,
     'Use the approved Spec to draft implementation tickets in this conversation. Show the full proposal in Paseo.',
-    'Home publishes only after the user reviews and approves the exact proposal in Home.',
+    'Review and revise the complete proposal in Paseo. Never write tickets to the tracker. Home alone publishes after approval.',
+    'Show the user an approval command for the exact proposal: `Approve tickets <hash>`.',
+    'Use a local tool to compute the lower-case SHA-256 hex hash of the UTF-8 bytes of compact JavaScript JSON.stringify for the array of [filename, markdown] pairs in ticket order. Filename is number + "-" + slug + ".md". Normalize CRLF to LF in markdown before hashing.',
+    'Include the command in the approvalCommand field. The user must send that exact command as a standalone reply in Paseo. When they do, acknowledge their reply without proposing a new revision.',
     'For local Markdown use Status: ready-for-agent and Blocked by: None or comma-separated earlier ticket numbers. Number tickets consecutively from 01.',
     'Return only this JSON structure with the complete tickets in order. For revisions, return the complete updated proposal.',
     JSON.stringify({
-      version: 1, kind: 'ticket_proposal', runId: intent.id, agentId: intent.agentId,
+      version: 1, kind: 'ticket_proposal', runId: intent.id, agentId: intent.agentId, approvalCommand: 'Approve tickets <hash>',
       tickets: [{ number: '01', slug: 'example', markdown: '# Title\n\nStatus: ready-for-agent\n\nBlocked by: None\n\n<ticket body>' }],
     }),
   ];

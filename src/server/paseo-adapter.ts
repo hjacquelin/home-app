@@ -37,6 +37,7 @@ export interface TurnEnded {
   turnId: string;
   outcome: 'completed' | 'failed' | 'canceled';
   finalMessage: string | null;
+  userMessage?: string;
 }
 
 export type RunObservation = TurnEnded
@@ -46,6 +47,7 @@ export type RunObservation = TurnEnded
 
 export interface RunRecovery {
   successfulTurns(): string[];
+  checkedDraftTurns?(): string[];
   subscriptionLost(): void;
 }
 

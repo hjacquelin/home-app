@@ -24,9 +24,19 @@ export class FakePaseo implements PaseoAdapter {
   async observe(run: LaunchIntent, listener: (result: RunObservation) => void, recovery?: RunRecovery) {
     this.listeners.set(run.agentId, listener);
     const history = this.transcript.get(run.agentId);
-    for (const turnId of recovery?.successfulTurns() ?? []) {
+    const replayed = new Set(recovery?.successfulTurns() ?? []);
+    if (run.ticketDraft) {
+      const checked = new Set(recovery?.checkedDraftTurns?.() ?? []);
+      for (const [turnId, turn] of history ?? []) {
+        if (turn.outcome === 'completed' && !checked.has(turnId)) replayed.add(turnId);
+      }
+    }
+    for (const turnId of replayed) {
       const turn = history?.get(turnId);
-      if (turn) listener(turn);
+      if (turn) {
+        if (run.ticketDraft) listener({ status: 'turn-succeeded', agentId: run.agentId, turnId });
+        listener(turn);
+      }
     }
     const latest = this.latest.get(run.agentId);
     if (latest) listener(latest);

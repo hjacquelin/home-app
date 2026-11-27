@@ -2,7 +2,7 @@ import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { sessionLinks, type AiReport, type AiRunStatus, type TaskRun } from '../domain/ai.ts';
+import { sessionLinks, type AiReport, type AiRunStatus, type PaseoBrowserOrigin, type TaskRun } from '../domain/ai.ts';
 import type { Task, Topic } from '../domain/workflow.ts';
 import { topicContext } from './topic-context.ts';
 import { ticketLink, type TicketProposal } from './ticket-drafting.ts';
@@ -25,9 +25,9 @@ const reportProjection = `
   LEFT JOIN ticket_draft_reports ON ticket_draft_reports.run_id = ai_reports.run_id
 `;
 
-function reportFromRow({ hostId, agentId, referencesJson, ...report }: ReportRow): AiReport {
+function reportFromRow({ hostId, agentId, referencesJson, ...report }: ReportRow, draftBrowser?: PaseoBrowserOrigin): AiReport {
   const references = referencesJson ? JSON.parse(referencesJson) as string[] : null;
-  return { ...report, kind: 'report', session: sessionLinks(hostId, agentId),
+  return { ...report, kind: 'report', session: sessionLinks(hostId, agentId, draftBrowser),
     ...(references && { tickets: references.map((reference, index) => ticketLink(report.id, reference, index)) }) };
 }
 
@@ -37,9 +37,11 @@ type BeginRun = { status: 'ineligible' } | { status: 'existing' | 'created'; run
 
 export class AiStore {
   private readonly database: DatabaseSync;
+  private readonly draftBrowser?: PaseoBrowserOrigin;
 
-  constructor(database: DatabaseSync) {
+  constructor(database: DatabaseSync, draftBrowser?: PaseoBrowserOrigin) {
     this.database = database;
+    this.draftBrowser = draftBrowser;
     database.exec(`
       CREATE TABLE IF NOT EXISTS ai_workspaces (
         topic_id TEXT PRIMARY KEY REFERENCES topics(id),
@@ -113,6 +115,12 @@ export class AiStore {
           UPDATE ai_runs SET sidecar_blocked = 1 WHERE status = 'unfinished';
         `);
       }
+      if (!database.prepare("SELECT 1 FROM pragma_table_info('ticket_proposals') WHERE name = 'approval_turn_id'").get()) {
+        database.exec('ALTER TABLE ticket_proposals ADD COLUMN approval_turn_id TEXT');
+      }
+      if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'draft_workspace_id'").get()) {
+        database.exec('ALTER TABLE ai_runs ADD COLUMN draft_workspace_id TEXT');
+      }
     });
   }
 
@@ -120,7 +128,7 @@ export class AiStore {
     return immediateTransaction(this.database, () => this.beginRun(topic, task.id, task.text, config, createdAt, includedTopics));
   }
 
-  beginTicketDraft(topic: Topic, reference: string, config: AiConfiguration, createdAt: string): BeginRun {
+  beginTicketDraft(topic: Topic, reference: string, config: AiConfiguration, createdAt: string, separateWorkspace: boolean): BeginRun {
     return immediateTransaction(this.database, () => {
       const text = 'Draft implementation tickets';
       const existing = this.database.prepare('SELECT task_id AS id FROM ticket_draft_tasks WHERE topic_id = ?')
@@ -132,7 +140,7 @@ export class AiStore {
         this.database.prepare('INSERT INTO ticket_draft_tasks (topic_id, task_id, spec_reference) VALUES (?, ?, ?)')
           .run(topic.id, id, reference);
       }
-      return this.beginRun(topic, id, text, config, createdAt);
+      return this.beginRun(topic, id, text, config, createdAt, [], separateWorkspace);
     });
   }
 
@@ -140,7 +148,7 @@ export class AiStore {
     return Boolean(this.database.prepare('SELECT 1 FROM ticket_draft_tasks WHERE task_id = ?').get(taskId));
   }
 
-  private beginRun(topic: Topic, taskId: string, taskText: string, config: AiConfiguration, createdAt: string, includedTopics: Topic[] = []): BeginRun {
+  private beginRun(topic: Topic, taskId: string, taskText: string, config: AiConfiguration, createdAt: string, includedTopics: Topic[] = [], separateWorkspace = false): BeginRun {
     const eligible = this.database.prepare(`
       SELECT 1 FROM tasks WHERE id = ? AND topic_id = ? AND owner = 'ai' AND completed_at IS NULL
     `).get(taskId, topic.id);
@@ -152,25 +160,26 @@ export class AiStore {
 
     const workspace = this.reserveWorkspace(topic, config);
     const id = randomUUID();
+    const draftWorkspaceId = separateWorkspace ? 'wks_' + randomBytes(8).toString('hex') : null;
     const run: RunIntent = {
       id, topicId: topic.id, taskId, task: taskText, agentId: randomUUID(),
       resultPath: !draft && config.resultDirectory ? join(config.resultDirectory, id + '.json') : null,
-      model: config.model ?? null, workspaceId: workspace.workspaceId,
+      model: config.model ?? null, workspaceId: draftWorkspaceId ?? workspace.workspaceId,
       ...(draft && { ticketDraft: { ...draft, repository: workspace.repository } }),
       context: draft ? '' : JSON.stringify({
         selectedTaskId: taskId, currentTopic: topicContext(topic), includedTopics: includedTopics.map(topicContext),
       }),
     };
     this.database.prepare(`
-      INSERT INTO ai_runs (id, topic_id, task_id, task, context, agent_id, model, result_path, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?)
-    `).run(run.id, run.topicId, run.taskId, run.task, run.context, run.agentId, run.model, run.resultPath ?? null, createdAt);
+      INSERT INTO ai_runs (id, topic_id, task_id, task, context, agent_id, model, result_path, status, created_at, draft_workspace_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?)
+    `).run(run.id, run.topicId, run.taskId, run.task, run.context, run.agentId, run.model, run.resultPath ?? null, createdAt, draftWorkspaceId);
     return { status: 'created', run: { ...run, hostId: null, sessionConfirmed: 0, dispatched: 0, status: 'starting' } };
   }
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {
     return immediateTransaction(this.database, () => {
-      this.bindWorkspace(run.topicId, hostId);
+      if (this.workspace(run.topicId)?.workspaceId === run.workspaceId) this.bindWorkspace(run.topicId, hostId);
       this.database.prepare('UPDATE ai_runs SET host_id = ?, model = ? WHERE id = ?').run(hostId, model, run.id);
       return { ...run, hostId, model };
     });
@@ -223,7 +232,7 @@ export class AiStore {
     const rows = this.database.prepare(`
       SELECT r.id, r.topic_id AS topicId, r.task_id AS taskId, r.task, r.context, r.agent_id AS agentId,
         r.model, r.result_path AS resultPath, r.host_id AS hostId, r.session_confirmed AS sessionConfirmed,
-        r.status, r.dispatched, w.workspace_id AS workspaceId, w.repository, d.spec_reference AS specReference
+        r.status, r.dispatched, COALESCE(r.draft_workspace_id, w.workspace_id) AS workspaceId, w.repository, d.spec_reference AS specReference
       FROM ai_runs r JOIN ai_workspaces w ON w.topic_id = r.topic_id JOIN tasks t ON t.id = r.task_id
       LEFT JOIN ticket_draft_tasks d ON d.task_id = r.task_id
       WHERE t.owner = 'ai' AND t.completed_at IS NULL AND r.status <> 'completed'
@@ -262,6 +271,12 @@ export class AiStore {
     return rows.map(({ turnId }) => turnId);
   }
 
+  checkedDraftTurns(runId: string): string[] {
+    const rows = this.database.prepare('SELECT turn_id AS turnId FROM ai_successful_turns WHERE run_id = ? AND checked = 1')
+      .all(runId) as { turnId: string }[];
+    return rows.map(({ turnId }) => turnId);
+  }
+
   checkSuccessfulTurn(runId: string, turnId: string): void {
     this.database.prepare('UPDATE ai_successful_turns SET checked = 1 WHERE run_id = ? AND turn_id = ?').run(runId, turnId);
   }
@@ -278,7 +293,7 @@ export class AiStore {
     if (!run) return undefined;
     return {
       id: run.id, status: run.status,
-      session: run.confirmed && run.hostId ? sessionLinks(run.hostId, run.agentId) : null,
+      session: run.confirmed && run.hostId ? sessionLinks(run.hostId, run.agentId, this.draftBrowser) : null,
     };
   }
 
@@ -311,23 +326,23 @@ export class AiStore {
       INSERT INTO ticket_proposals (run_id, turn_id, revision, proposal_json)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET turn_id = excluded.turn_id, revision = excluded.revision,
-        proposal_json = excluded.proposal_json WHERE approved = 0 AND ticket_proposals.turn_id <> excluded.turn_id
+        proposal_json = excluded.proposal_json WHERE approval_turn_id IS NULL AND ticket_proposals.turn_id <> excluded.turn_id
     `).run(runId, turnId, proposal.revision, JSON.stringify(proposal));
   }
 
-  latestTicketProposal(topicId: string) {
+  ticketProposal(runId: string) {
     const row = this.database.prepare(`
-      SELECT p.run_id AS runId, p.turn_id AS turnId, p.proposal_json AS json, r.task_id AS taskId
-      FROM ticket_proposals p JOIN ai_runs r ON p.run_id = r.id
-      WHERE r.topic_id = ? AND r.rowid = (SELECT MAX(rowid) FROM ai_runs WHERE task_id = r.task_id)
-    `).get(topicId) as { runId: string; turnId: string; json: string; taskId: string } | undefined;
+      SELECT turn_id AS turnId, proposal_json AS json, approval_turn_id AS approvalTurnId
+      FROM ticket_proposals WHERE run_id = ?
+    `).get(runId) as { turnId: string; json: string; approvalTurnId: string | null } | undefined;
     return row && { ...row, proposal: JSON.parse(row.json) as TicketProposal };
   }
 
-  approveTicketProposal(runId: string, revision: string): boolean {
+  approveTicketProposal(runId: string, revision: string, turnId: string): boolean {
     return Boolean(this.database.prepare(`
-      UPDATE ticket_proposals SET approved = 1 WHERE run_id = ? AND revision = ?
-    `).run(runId, revision).changes);
+      UPDATE ticket_proposals SET approved = 1, approval_turn_id = ?
+      WHERE run_id = ? AND revision = ? AND approval_turn_id IS NULL AND turn_id <> ?
+    `).run(turnId, runId, revision, turnId).changes);
   }
 
   ticketReference(reportId: string, index: number) {
@@ -345,18 +360,18 @@ export class AiStore {
   pendingReports(): AiReport[] {
     return (this.database.prepare(reportProjection + `
       WHERE ai_reports.reviewed_at IS NULL ORDER BY ai_reports.created_at DESC, ai_reports.rowid DESC
-    `).all() as unknown as ReportRow[]).map(reportFromRow);
+    `).all() as unknown as ReportRow[]).map(row => reportFromRow(row, this.draftBrowser));
   }
 
   topicReports(topicId: string): AiReport[] {
     return (this.database.prepare(reportProjection + `
       WHERE ai_runs.topic_id = ? ORDER BY ai_reports.created_at, ai_reports.rowid
-    `).all(topicId) as unknown as ReportRow[]).map(reportFromRow);
+    `).all(topicId) as unknown as ReportRow[]).map(row => reportFromRow(row, this.draftBrowser));
   }
 
   report(id: string): AiReport | null {
     const row = this.database.prepare(reportProjection + 'WHERE ai_reports.run_id = ?').get(id) as ReportRow | undefined;
-    return row ? reportFromRow(row) : null;
+    return row ? reportFromRow(row, this.draftBrowser) : null;
   }
 
   reviewReport(id: string, reviewedAt: string): boolean {

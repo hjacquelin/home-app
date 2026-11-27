@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { InitiativeSpec, Topic } from '../domain/workflow.ts';
-import { approveInitiativeSpec, getTicketProposal, linkInitiativeSpec, publishTicketProposal, startInitiative, type TicketProposal } from './api.ts';
+import { approveInitiativeSpec, linkInitiativeSpec, startInitiative } from './api.ts';
 
 export function InitiativeForm({ topicId, captureId, onSaved, onCancel }: {
   topicId: string;
@@ -111,72 +111,4 @@ export function InitiativeSpecAction({ topicId, spec, onLink, onApproved, onAppr
 export function SpecLink({ topicId, reference }: { topicId: string; reference: string }) {
   const href = /^https?:\/\//i.test(reference) ? reference : `/api/topics/${encodeURIComponent(topicId)}/spec`;
   return <a className="button" href={href} target="_blank" rel="noreferrer">Open Spec</a>;
-}
-
-export function TicketProposalReview({ topicId, onPublished }: {
-  topicId: string;
-  onPublished: (topic: Topic) => void;
-}) {
-  const [proposal, setProposal] = useState<TicketProposal | null>(null);
-  const [latest, setLatest] = useState<TicketProposal | null>(null);
-  const [publishing, setPublishing] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function refresh() {
-      try {
-        const updated = await getTicketProposal(topicId, controller.signal);
-        if (!controller.signal.aborted && updated) {
-          setLatest(updated);
-          setProposal(current => current ?? updated);
-        }
-      } catch {
-        if (!controller.signal.aborted) setError('Home couldn’t load the ticket proposal.');
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, 3_000);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [topicId]);
-
-  async function publish(revision: string) {
-    setPublishing(true);
-    setError('');
-    try {
-      onPublished(await publishTicketProposal(topicId, revision));
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Home couldn’t publish the tickets.');
-      setPublishing(false);
-    }
-  }
-
-  return (
-    <section aria-label="Implementation ticket proposal">
-      {error && <p className="error" role="alert">{error}</p>}
-      {proposal ? (
-        <>
-          <h2>Review implementation tickets</h2>
-          <p>Review the breakdown in Paseo, then approve this exact proposal in Home to publish it.</p>
-          {proposal.tickets.map(ticket => (
-            <details key={ticket.filename + proposal.revision} open={proposal.tickets.length === 1}>
-              <summary>{ticket.filename}</summary>
-              <p className="wording">{ticket.markdown}</p>
-            </details>
-          ))}
-          {latest && latest.revision !== proposal.revision && (
-            <button type="button" disabled={publishing} onClick={() => { setProposal(latest); setError(''); }}>
-              Review updated proposal
-            </button>
-          )}
-          <button type="button" disabled={publishing || latest?.revision !== proposal.revision} onClick={() => void publish(proposal.revision)}>
-            {publishing ? 'Publishing…' : 'Approve and publish tickets'}
-          </button>
-        </>
-      ) : <p>Open Paseo to review the draft. When it’s ready, confirm publication here.</p>}
-    </section>
-  );
 }

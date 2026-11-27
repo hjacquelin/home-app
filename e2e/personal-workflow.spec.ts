@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -80,9 +81,13 @@ test('finds the personal workflow exploration and implementation from Home after
       finalMessage: JSON.stringify({ version: 1, runId: draft.id, agentId: draft.agentId,
         kind: 'ticket_proposal', tickets: [{ number: '01', slug: 'build-capture', markdown }] }),
     });
-    await expect(page.getByRole('region', { name: 'Implementation ticket proposal' })).toContainText('Build Capture');
+    await expect(page.getByText('Review and approve the ticket proposal in its Paseo session.')).toBeVisible();
     await expect(thread.getByRole('link', { name: ticket })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Approve and publish tickets' }).click();
+    const digest = createHash('sha256').update(JSON.stringify([[ticket, markdown]])).digest('hex');
+    paseo.emit(draft.agentId, {
+      status: 'turn-ended', agentId: draft.agentId, turnId: 'approval', outcome: 'completed',
+      finalMessage: 'Acknowledged.', userMessage: 'Approve tickets ' + digest,
+    });
     await expect(thread.getByRole('link', { name: ticket })).toBeVisible();
     archive('backup', livePath, backupPath);
     await page.getByRole('button', { name: 'Clear Active' }).click();

@@ -1,13 +1,16 @@
 import type { FastifyInstance } from 'fastify';
+import { resolve } from 'node:path';
+import type { PaseoBrowserOrigin } from '../domain/ai.ts';
 import { reportText } from '../domain/report.ts';
 import type { RecoverableRun } from './ai-store.ts';
 import type { LaunchIntent, PaseoAdapter, RunObservation, SessionAddress, WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
-import { localImplementationTracker, localTicket, publishTickets, ticketProposal } from './ticket-drafting.ts';
+import { localImplementationTracker, localTicket, publishTickets, ticketApprovalCommand, ticketProposal } from './ticket-drafting.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export interface AiOptions {
   paseo: PaseoAdapter;
+  draftHost?: { paseo: PaseoAdapter; browser?: PaseoBrowserOrigin; projects: Record<string, { repository: string; projectId?: string }> };
   repository: string;
   projectId?: string;
   model?: string;
@@ -29,9 +32,40 @@ export function registerAiRuns(
   let recoveryTimer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
+  const draftPaseo = config?.draftHost?.paseo ?? config?.paseo;
+  function draftProject(repository: string) {
+    return config?.draftHost?.projects[resolve(repository)];
+  }
+
   function stopObserving(runId: string) {
     observers.get(runId)?.();
     observers.delete(runId);
+  }
+
+  function publishApprovedDraft(launch: LaunchIntent): boolean {
+    const saved = store.ai.ticketProposal(launch.id);
+    if (!saved?.approvalTurnId || !launch.ticketDraft || !config || !draftPaseo?.supportsIsolatedTicketDrafts) return false;
+
+    const project = config.initiativeProjects?.[launch.topicId] ?? config;
+    const workspace = store.ai.workspace(launch.topicId);
+    const spec = store.getTopic(launch.topicId)?.initiative?.spec;
+    if (!spec?.approvedAt || spec.reference !== launch.ticketDraft.specReference ||
+        workspace?.repository !== project.repository || workspace.projectId !== (project.projectId ?? null) ||
+        !store.ai.recoverableRuns(launch.taskId).some(run => run.id === launch.id)) return false;
+    const checkout = localImplementationTracker(project.repository);
+    if (!checkout) return false;
+
+    try {
+      const tickets = publishTickets(checkout, launch.id, saved.proposal);
+      if (!store.ai.acceptReport(launch, saved.turnId,
+        'Published ' + tickets.length + (tickets.length === 1 ? ' implementation ticket.' : ' implementation tickets.'),
+        now().toISOString(), tickets)) return false;
+      stopObserving(launch.id);
+      return true;
+    } catch (error) {
+      app.log.error({ err: error, runId: launch.id }, 'Home could not publish the approved tickets');
+      return false;
+    }
   }
 
   function handleObservation(launch: LaunchIntent, observation: RunObservation) {
@@ -52,10 +86,20 @@ export function registerAiRuns(
       return;
     }
 
-    if (!observation.turnId || acceptResult(launch, observation.turnId, observation.finalMessage)) return;
+    if (!observation.turnId) return;
+    if (launch.ticketDraft && observation.userMessage) {
+      const saved = store.ai.ticketProposal(launch.id);
+      if (saved && observation.userMessage.trim() === ticketApprovalCommand(saved.proposal) &&
+          store.ai.approveTicketProposal(launch.id, saved.proposal.revision, observation.turnId)) {
+        publishApprovedDraft(launch);
+        store.ai.checkSuccessfulTurn(launch.id, observation.turnId);
+        return;
+      }
+    }
+    if (acceptResult(launch, observation.turnId, observation.finalMessage)) return;
     if (observation.finalMessage === null && store.ai.canRecoverSidecar(launch.id) &&
         acceptResult(launch, observation.turnId, publishedResult(launch), true)) return;
-    if (observation.finalMessage !== null) store.ai.checkSuccessfulTurn(launch.id, observation.turnId);
+    if (observation.finalMessage !== null || observation.userMessage) store.ai.checkSuccessfulTurn(launch.id, observation.turnId);
   }
 
   function acceptResult(launch: LaunchIntent, turnId: string, message: string | null, fromFile = false): boolean {
@@ -75,8 +119,13 @@ export function registerAiRuns(
   }
 
   function reconcile(run: RecoverableRun): Promise<void> | undefined {
-    if (!config || !provisionWorkspace || stopping || (run.ticketDraft && !config.paseo.supportsIsolatedTicketDrafts)) return;
-    const { paseo } = config;
+    if (!config || !provisionWorkspace || stopping) return;
+    const paseo = run.ticketDraft ? draftPaseo : config.paseo;
+    if (!paseo || (run.ticketDraft && !paseo.supportsIsolatedTicketDrafts)) return;
+    if (run.ticketDraft && run.hostId && run.model && publishApprovedDraft({ ...run, hostId: run.hostId, model: run.model })) return;
+    const workspace = store.ai.workspace(run.topicId)!;
+    const isolatedProject = run.ticketDraft && config.draftHost && draftProject(run.ticketDraft.repository);
+    if (run.ticketDraft && config.draftHost && (!isolatedProject || run.workspaceId === workspace.workspaceId)) return;
     const mustConfirm = !run.dispatched;
     if (!mustConfirm && observers.has(run.id)) return;
     const existing = inFlight.get(run.id);
@@ -85,10 +134,20 @@ export function registerAiRuns(
     const work = (async () => {
       try {
         const hostId = await paseo.hostId();
+        if (isolatedProject && !run.hostId && hostId === await config.paseo.hostId()) {
+          throw new Error('Ticket drafting requires a separate Paseo host.');
+        }
         if (stopping) return;
         if (run.hostId && hostId !== run.hostId) throw new Error('The run belongs to a different Paseo host.');
         const launch = store.ai.bindLaunch(run, hostId, run.model ?? await paseo.defaultModel());
-        await provisionWorkspace(store.ai.workspace(run.topicId)!);
+        if (isolatedProject) {
+          if (mustConfirm && await paseo.createWorkspace({ ...workspace, workspaceId: run.workspaceId,
+            repository: isolatedProject.repository, projectId: isolatedProject.projectId ?? null }) !== run.workspaceId) {
+            throw new Error('Paseo returned a different draft workspace.');
+          }
+        } else {
+          await provisionWorkspace(workspace);
+        }
 
         let found = false;
         if (mustConfirm && run.hostId) {
@@ -105,6 +164,7 @@ export function registerAiRuns(
             }
           }, {
             successfulTurns: () => store.ai.uncheckedSuccessfulTurns(run.id),
+            ...(run.ticketDraft && { checkedDraftTurns: () => store.ai.checkedDraftTurns(run.id) }),
             subscriptionLost: () => stopObserving(run.id),
           });
           if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) {
@@ -158,48 +218,6 @@ export function registerAiRuns(
       ? reply.code(204).send()
       : reply.code(404).send({ message: 'Report not found.' }));
 
-  app.get<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/proposal', (request, reply) => {
-    const saved = store.ai.latestTicketProposal(request.params.topicId);
-    return saved && !store.ai.report(saved.runId) ? saved.proposal
-      : reply.code(404).send({ message: 'There is no proposal awaiting publication.' });
-  });
-
-  app.post<{ Params: { topicId: string }; Body: { revision?: unknown } }>(
-    '/api/topics/:topicId/ticket-drafting/proposal', (request, reply) => {
-      const { topicId } = request.params;
-      const saved = store.ai.latestTicketProposal(topicId);
-      const revision = request.body?.revision;
-      if (!saved || revision !== saved.proposal.revision) {
-        return reply.code(409).send({ message: 'The proposal changed. Review it again before publishing.' });
-      }
-      if (store.ai.report(saved.runId)) return store.getTopic(topicId);
-      const run = store.ai.recoverableRuns(saved.taskId)[0];
-      if (!run?.ticketDraft || !run.hostId || !run.model || !config?.paseo.supportsIsolatedTicketDrafts) {
-        return reply.code(409).send({ message: 'This draft is unavailable for publication.' });
-      }
-      const project = config.initiativeProjects?.[topicId] ?? config;
-      const workspace = store.ai.workspace(topicId);
-      if (workspace?.repository !== project.repository || workspace.projectId !== (project.projectId ?? null)) {
-        return reply.code(409).send({ message: 'The Initiative project changed since drafting.' });
-      }
-      const checkout = localImplementationTracker(project.repository);
-      if (!checkout) return reply.code(409).send({ message: 'This repository needs a supported local Markdown tracker.' });
-      if (!store.ai.approveTicketProposal(run.id, revision)) {
-        return reply.code(409).send({ message: 'The proposal changed. Review it again before publishing.' });
-      }
-      try {
-        const tickets = publishTickets(checkout, run.id, saved.proposal);
-        store.ai.acceptReport({ ...run, hostId: run.hostId, model: run.model }, saved.turnId,
-          'Published ' + tickets.length + (tickets.length === 1 ? ' implementation ticket.' : ' implementation tickets.'),
-          now().toISOString(), tickets);
-        stopObserving(run.id);
-        return store.getTopic(topicId);
-      } catch (error) {
-        request.log.error({ err: error, runId: run.id }, 'Home could not publish the approved tickets');
-        return reply.code(409).send({ message: 'Check the configured tracker and retry publication.' });
-      }
-    },
-  );
   app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/runs', async (request, reply) => {
     const topic = store.getTopic(request.params.topicId);
     if (!topic?.initiative) return reply.code(404).send({ message: 'Initiative not found.' });
@@ -207,10 +225,13 @@ export function registerAiRuns(
     if (!spec?.approvedAt) return reply.code(409).send({ message: 'Approve the linked Spec before drafting tickets.' });
     if (!config) return reply.code(503).send({ message: 'Paseo is not configured.' });
 
-    if (!config.paseo.supportsIsolatedTicketDrafts) {
+    if (!draftPaseo?.supportsIsolatedTicketDrafts) {
       return reply.code(503).send({ message: 'This Paseo host cannot isolate ticket drafts from tracker writes. Home cannot start ticket drafting.' });
     }
     const project = config.initiativeProjects?.[topic.id] ?? config;
+    if (config.draftHost && !draftProject(project.repository)) {
+      return reply.code(409).send({ message: 'Configure an isolated draft checkout for the Initiative repository.' });
+    }
     if (!localImplementationTracker(project.repository)) {
       return reply.code(409).send({ message: 'Set up a supported local Markdown tracker in the Initiative repository before drafting.' });
     }
@@ -218,7 +239,16 @@ export function registerAiRuns(
     if (workspace && (workspace.repository !== project.repository || workspace.projectId !== (project.projectId ?? null))) {
       return reply.code(409).send({ message: 'This Initiative already has a Paseo workspace in a different project.' });
     }
-    const intent = store.ai.beginTicketDraft(topic, spec.reference, { ...project, model: config.model }, now().toISOString());
+    if (config.draftHost) {
+      try {
+        const [ordinaryHost, draftHost] = await Promise.all([config.paseo.hostId(), draftPaseo.hostId()]);
+        if (ordinaryHost === draftHost) return reply.code(503).send({ message: 'Ticket drafting requires a separate Paseo host.' });
+      } catch {
+        return reply.code(503).send({ message: 'Home could not verify both Paseo hosts. Check the host connections and retry.' });
+      }
+    }
+    const intent = store.ai.beginTicketDraft(topic, spec.reference,
+      { ...project, model: config.draftHost ? undefined : config.model }, now().toISOString(), Boolean(config.draftHost));
     if (intent.status !== 'ineligible') await reconcile(intent.run);
     return reply.code(202).send(store.getTopic(topic.id));
   });
@@ -256,6 +286,7 @@ export function registerAiRuns(
     clearInterval(recoveryTimer);
     for (const unsubscribe of observers.values()) unsubscribe();
     await config?.paseo.close();
+    await config?.draftHost?.paseo.close();
     await Promise.all(inFlight.values());
   };
 }

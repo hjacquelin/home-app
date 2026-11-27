@@ -2,7 +2,8 @@ import type { PaseoAgentHandle } from '@getpaseo/client';
 
 type TimelinePage = Awaited<ReturnType<PaseoAgentHandle['timeline']['refetch']>>;
 type Cursor = NonNullable<TimelinePage['endCursor']>;
-type AssistantMessage = { seq: number; text: string };
+type Message = { seq: number; text: string };
+type TurnMessages = { assistant?: Message; user?: Message };
 
 export class PaseoTranscript {
   private readonly agent: PaseoAgentHandle;
@@ -20,17 +21,27 @@ export class PaseoTranscript {
     this.generation++;
   }
 
-  async finalMessages(turns: Set<string>): Promise<Map<string, AssistantMessage>> {
-    if (!turns.size) return new Map();
+  async finalMessages(turns: Set<string>, includeUser = false, recoverDraft?: Set<string>): Promise<Map<string, TurnMessages>> {
+    if (!turns.size && !recoverDraft) return new Map();
     const generation = this.generation;
-    const messages = new Map<string, AssistantMessage>();
+    const messages = new Map<string, TurnMessages>();
+    const completed = new Set<string>();
     const valid = (page: TimelinePage) => !page.error && !page.gap && !page.staleCursor
       && page.agentId === this.agent.id && page.agent?.workspaceId === this.workspaceId;
     const collect = (page: TimelinePage) => {
-      for (const { turnId, item, seqEnd } of page.entries) {
-        if (!turnId || !turns.has(turnId) || item.type !== 'assistant_message') continue;
-        const prior = messages.get(turnId);
-        if (!prior || prior.seq < seqEnd) messages.set(turnId, { seq: seqEnd, text: item.text });
+      for (const { turnId, item, seqEnd, turnMetrics } of page.entries) {
+        if (!turnId || (!turns.has(turnId) && (!recoverDraft || recoverDraft.has(turnId)))) continue;
+        // Paseo stamps durable footer metrics when a live turn completes.
+        if (recoverDraft && turnMetrics?.length) completed.add(turnId);
+        const turn = messages.get(turnId) ?? {};
+        if (item.type === 'assistant_message' && (!turn.assistant || turn.assistant.seq < seqEnd)) {
+          turn.assistant = { seq: seqEnd, text: item.text };
+          messages.set(turnId, turn);
+        } else if (includeUser && item.type === 'user_message' && item.clientMessageId &&
+            item.messageId === item.clientMessageId && (!turn.user || turn.user.seq < seqEnd)) {
+          turn.user = { seq: seqEnd, text: item.text };
+          messages.set(turnId, turn);
+        }
       }
     };
 
@@ -42,6 +53,7 @@ export class PaseoTranscript {
         if (!valid(page) || page.reset || page.epoch !== after.epoch) {
           latest = null;
           messages.clear();
+          completed.clear();
           break;
         }
         collect(page);
@@ -54,13 +66,17 @@ export class PaseoTranscript {
 
     // Cold starts and epoch changes need a tail read. A turn that straddles
     // the cursor may also need its complete page even after forward catch-up.
-    if (!latest || messages.size < turns.size) {
+    const complete = () => [...messages.values()].filter(turn => turn.assistant && (!includeUser || turn.user)).length;
+    if (recoverDraft || !latest || complete() < turns.size) {
       let page = await this.agent.timeline.refetch({ direction: 'tail', projection: 'canonical', wholeTurns: true, limit: 50 });
       if (!valid(page)) return new Map();
-      if (latest?.epoch !== page.epoch) messages.clear();
+      if (latest?.epoch !== page.epoch) {
+        messages.clear();
+        completed.clear();
+      }
       latest = page.endCursor;
       collect(page);
-      while (messages.size < turns.size && page.hasOlder && page.startCursor) {
+      while ((recoverDraft || complete() < turns.size) && page.hasOlder && page.startCursor) {
         const before = page.startCursor;
         page = await this.agent.timeline.refetch({
           direction: 'before', cursor: before, projection: 'canonical', wholeTurns: true, limit: 50,
@@ -74,6 +90,7 @@ export class PaseoTranscript {
 
     if (generation !== this.generation) return new Map();
     this.cursor = latest;
-    return messages;
+    return new Map([...messages].filter(([turnId]) => turns.has(turnId) || completed.has(turnId))
+      .sort(([, a], [, b]) => (a.user?.seq ?? a.assistant!.seq) - (b.user?.seq ?? b.assistant!.seq)));
   }
 }
