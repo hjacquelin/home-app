@@ -170,7 +170,8 @@ test('shows pending Paseo cleanup after permanently deleting a Topic', async ({ 
   await page.getByRole('button', { name: 'Delete permanently' }).click();
 
   await expect(page).toHaveURL(/\/library\/archived$/);
-  await expect(page.getByRole('status')).toHaveText('Paseo cleanup pending for 1 workspace.');
+  await expect(page.getByRole('status').filter({ hasText: 'Paseo cleanup pending' }))
+    .toHaveText('Paseo cleanup pending for 1 workspace.');
   expect((await page.request.get('/api' + url)).status()).toBe(404);
   paseo.archiveWorkspace = archiveWorkspace;
   await expect(page.getByText('Paseo cleanup pending', { exact: false })).toHaveCount(0, { timeout: 7_000 });
