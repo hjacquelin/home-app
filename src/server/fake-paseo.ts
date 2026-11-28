@@ -1,4 +1,4 @@
-import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, TurnEnded, WorkspaceIntent } from './paseo-adapter.ts';
+import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, TurnEnded, WorkspaceAddress, WorkspaceIntent } from './paseo-adapter.ts';
 
 export class FakePaseo implements PaseoAdapter {
   readonly supportsIsolatedTicketDrafts: boolean = true;
@@ -66,6 +66,12 @@ export class FakePaseo implements PaseoAdapter {
       }
       listener?.(result);
     }
+  }
+
+  readonly archivedWorkspaces: string[] = [];
+
+  async archiveWorkspace({ workspaceId }: WorkspaceAddress) {
+    if (!this.archivedWorkspaces.includes(workspaceId)) this.archivedWorkspaces.push(workspaceId);
   }
 
   async close() {}

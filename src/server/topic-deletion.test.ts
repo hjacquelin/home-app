@@ -1,5 +1,9 @@
 
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { WorkspaceAddress } from './paseo-adapter.ts';
 import { expect, test } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
@@ -118,10 +122,12 @@ test('blocks deletion during a run and retains its workspace for cleanup after c
     const before = await app.inject(reportUrl);
     expect(before.statusCode).toBe(200);
     expect(before.json().text).toBe('Gate width: 90 cm.');
-    const workspaceBlocked = await remove();
-    expect(workspaceBlocked.statusCode).toBe(409);
-    expect(workspaceBlocked.json().message).toMatch(/Paseo workspace cleanup/i);
-    expect((await app.inject(url)).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: url + '/restore' })).statusCode).toBe(200);
+    expect(paseo.archivedWorkspaces).toEqual([]);
+    await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await remove()).statusCode).toBe(204);
+    expect((await app.inject(url)).statusCode).toBe(404);
+    await expect.poll(() => paseo.archivedWorkspaces).toEqual([paseo.launches[0].workspaceId]);
 
     const context = await save('Copied context: 90 cm.');
     const added = await app.inject({ method: 'POST', url: '/api/topics/' + other.id + '/tasks', payload: {
@@ -174,5 +180,68 @@ test('only one of restoring and deleting an Archived Topic can succeed', async (
     }
   } finally {
     await app.close();
+  }
+});
+
+test('retries a dedicated Wayfinder workspace after restart and a lost archival response', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-workspace-cleanup-'));
+  const paseo = new class extends FakePaseo {
+    connected = true;
+    attempts: WorkspaceAddress[] = [];
+
+    override async hostId() {
+      if (!this.connected) throw new Error('Paseo is offline');
+      return super.hostId();
+    }
+
+    override async archiveWorkspace(address: WorkspaceAddress) {
+      this.attempts.push(address);
+      if (this.attempts.length === 1) throw new Error('Temporary Paseo error');
+      await super.archiveWorkspace(address);
+      if (this.attempts.length === 2) throw new Error('Archival response lost');
+    }
+  }();
+  const options = {
+    databasePath: join(directory, 'home.sqlite'),
+    ai: { paseo, repository: join(directory, 'different-repository'), wayfinderTracker: directory },
+  };
+  let app = createApp(options);
+  const pending = async () => (await app.inject('/api/library/pending-workspace-cleanup')).json();
+  try {
+    const topic = (await app.inject({ method: 'POST', url: '/api/captures', payload: {
+      text: 'Explore the replacement gate', requestId: randomUUID(),
+    } })).json();
+    const url = '/api/topics/' + topic.id;
+    const started = await app.inject({
+      method: 'POST', url: url + '/captures/' + topic.captures[0].id + '/wayfinder',
+      payload: { requestId: randomUUID() },
+    });
+    expect(started.statusCode).toBe(202);
+    const { id, hostId, agentId, workspaceId } = paseo.launches[0];
+    paseo.emit(agentId, {
+      status: 'turn-ended', agentId, turnId: 'done', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'no_map' }),
+    });
+
+    paseo.connected = false;
+    await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect(await pending()).toEqual({ pending: 1 });
+    expect(paseo.attempts).toEqual([]);
+
+    await app.close();
+    paseo.connected = true;
+    app = createApp(options);
+    expect(await pending()).toEqual({ pending: 1 });
+    await expect.poll(() => paseo.archivedWorkspaces, { timeout: 5_000 }).toEqual([workspaceId]);
+    expect(await pending()).toEqual({ pending: 1 });
+    await expect.poll(pending, { timeout: 5_000 }).toEqual({ pending: 0 });
+    expect(paseo.attempts).toEqual(Array(3).fill({ hostId, workspaceId }));
+    expect(paseo.archivedWorkspaces).toEqual([workspaceId]);
+    expect((await app.inject(url)).statusCode).toBe(404);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

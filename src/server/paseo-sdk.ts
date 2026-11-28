@@ -1,5 +1,5 @@
 import { createPaseoClient, type PaseoClient } from '@getpaseo/client';
-import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, WorkspaceIntent } from './paseo-adapter.ts';
+import type { LaunchIntent, PaseoAdapter, RunObservation, RunRecovery, WorkspaceAddress, WorkspaceIntent } from './paseo-adapter.ts';
 import { PaseoTranscript } from './paseo-transcript.ts';
 
 import { ticketDraftInstructions } from './ticket-drafting.ts';
@@ -255,6 +255,32 @@ export class PaseoSdk implements PaseoAdapter {
     });
     const found = entries.find(({ agent }) => agent.id === intent.agentId && agent.workspaceId === intent.workspaceId);
     return found ? { hostId: intent.hostId, workspaceId: intent.workspaceId, agentId: found.agent.id } : null;
+  }
+
+  async archiveWorkspace({ hostId, workspaceId }: WorkspaceAddress): Promise<void> {
+    if (await this.hostId() !== hostId) throw new Error('The workspace belongs to a different Paseo host.');
+
+    // The workspace list contains visible workspaces, including those still being archived.
+    // A completed archival removes the workspace from this list.
+    let cursor: string | undefined;
+    do {
+      const { entries, pageInfo } = await this.client.workspaces.list({
+        filter: { idPrefix: workspaceId, includeInternal: true, includeBackground: true },
+        includeBackground: true,
+        page: { limit: 50, cursor },
+      });
+      if (await this.hostId() !== hostId) throw new Error('The workspace belongs to a different Paseo host.');
+      const workspace = entries.find(entry => entry.id === workspaceId);
+      if (workspace) {
+        if (workspace.archivingAt) throw new Error('Paseo is still archiving this workspace.');
+        const result = await this.client.workspaces.archive(workspaceId);
+        if (result.error || !result.archivedAt) {
+          throw new Error(result.error ?? 'Paseo did not confirm archival.');
+        }
+        return;
+      }
+      cursor = pageInfo?.nextCursor ?? undefined;
+    } while (cursor);
   }
 
   async close(): Promise<void> {

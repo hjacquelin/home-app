@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
+import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getPendingWorkspaceCleanup, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
@@ -40,6 +40,36 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
   );
 }
 
+function PendingWorkspaceCleanup() {
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function refresh() {
+      try {
+        const status = await getPendingWorkspaceCleanup(controller.signal);
+        if (!controller.signal.aborted) setPending(status.pending);
+      } catch {
+        // Keep the last known status until Home is reachable again.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 2_000);
+      }
+    }
+
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, []);
+
+  return pending > 0
+    ? <p role="status">Paseo cleanup pending for {pending} {pending === 1 ? 'workspace' : 'workspaces'}.</p>
+    : null;
+}
+
 function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'captures' | 'initiatives' | 'archived' }) {
   const [previews, setPreviews] = useState<TopicPreview[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -60,6 +90,7 @@ function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'ca
   return (
     <>
       <h1>{heading}</h1>
+      {section === 'archived' && <PendingWorkspaceCleanup />}
       {failed && <p className="error" role="alert">Home couldn’t load your {heading}.</p>}
       {!failed && !previews && <p role="status">Loading {heading}…</p>}
       {previews?.length === 0 && <p className="muted">{section === 'archived' ? 'No Archived Topics.' : `No ${heading} yet.`}</p>}

@@ -35,7 +35,7 @@ test('Paseo transcript distinguishes a submitted approval from provider and assi
   expect((await transcript.finalMessages(new Set(), true, new Set(['approval']))).size).toBe(0);
 });
 
-test('ticket drafting requires an approved Spec and an explicit AI launch', async () => {
+test.each([true, false])('drafts approved tickets and archives only established workspaces on deletion (regular workspace: %s)', async regularWorkspace => {
   const repository = mkdtempSync(join(tmpdir(), 'home-ticket-test-'));
   const normalPaseo = new FakePaseo();
   const paseo = new class extends FakePaseo {
@@ -135,12 +135,24 @@ test('ticket drafting requires an approved Spec and an explicit AI launch', asyn
     expect(report.tickets).toEqual([{ label: '01-repair.md', href: '/api/reports/' + launch.id + '/tickets/0' }]);
     expect((await app.inject(report.tickets[0].href)).body).toBe(revised);
     expect((await app.inject('/api/reports/pending')).json()).toHaveLength(1);
-    const task = (await app.inject({ method: 'POST', url: base + '/tasks',
-      payload: { text: 'Inspect the gate', owner: 'ai', requestId: randomUUID() },
-    })).json().thread.at(-1);
-    expect((await app.inject({ method: 'POST', url: base + '/tasks/' + task.id + '/runs' })).statusCode).toBe(202);
-    expect(normalPaseo.workspaces).toMatchObject([{ repository: dedicated, projectId: 'gate-project' }]);
-    expect(normalPaseo.launches[0].workspaceId).not.toBe(launch.workspaceId);
+    if (regularWorkspace) {
+      const task = (await app.inject({ method: 'POST', url: base + '/tasks',
+        payload: { text: 'Inspect the gate', owner: 'ai', requestId: randomUUID() },
+      })).json().thread.at(-1);
+      expect((await app.inject({ method: 'POST', url: base + '/tasks/' + task.id + '/runs' })).statusCode).toBe(202);
+      expect(normalPaseo.workspaces).toMatchObject([{ repository: dedicated, projectId: 'gate-project' }]);
+      const { id, agentId, workspaceId } = normalPaseo.launches[0];
+      expect(workspaceId).not.toBe(launch.workspaceId);
+      normalPaseo.emit(agentId, {
+        status: 'turn-ended', agentId, turnId: 'done', outcome: 'completed',
+        finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'report', reportMarkdown: 'The gate is level.' }),
+      });
+    }
+    await app.inject({ method: 'POST', url: base + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url: base })).statusCode).toBe(204);
+    await expect.poll(() => paseo.archivedWorkspaces).toEqual([launch.workspaceId]);
+    expect(normalPaseo.archivedWorkspaces).toEqual(normalPaseo.launches.map(run => run.workspaceId));
+    expect(existsSync(join(dedicated, reference))).toBe(true);
   } finally {
     await app.close();
 

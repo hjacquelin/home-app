@@ -139,7 +139,9 @@ export function registerAiRuns(
         }
         if (stopping) return;
         if (run.hostId && hostId !== run.hostId) throw new Error('The run belongs to a different Paseo host.');
-        const launch = store.ai.bindLaunch(run, hostId, run.model ?? await paseo.defaultModel());
+        const model = run.model ?? await paseo.defaultModel();
+        if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) return;
+        const launch = store.ai.bindLaunch(run, hostId, model);
         if (isolatedProject) {
           if (mustConfirm && await paseo.createWorkspace({ ...workspace, workspaceId: run.workspaceId,
             repository: isolatedProject.repository, projectId: isolatedProject.projectId ?? null }) !== run.workspaceId) {

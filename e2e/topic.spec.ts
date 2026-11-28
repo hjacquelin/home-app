@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { test } from './fixtures.ts';
 
@@ -145,4 +146,32 @@ test('requires confirmation to permanently delete an Archived Topic', async ({ p
   await page.goto(topicUrl);
   await expect(page.getByRole('alert')).toContainText('Home couldn’t load this Topic.');
   await expect(page.getByText(wording)).toHaveCount(0);
+});
+
+test('shows pending Paseo cleanup after permanently deleting a Topic', async ({ page, paseo }) => {
+  const topic = await (await page.request.post('/api/captures', {
+    data: { text: 'Measure the gate posts', requestId: randomUUID() },
+  })).json();
+  const url = '/topics/' + topic.id;
+  const task = await (await page.request.post('/api' + url + '/tasks', {
+    data: { text: 'Compare measurements', owner: 'ai', requestId: randomUUID() },
+  })).json();
+  expect((await page.request.post('/api' + url + '/tasks/' + task.thread.at(-1).id + '/runs')).status()).toBe(202);
+  const { id, agentId } = paseo.launches[0];
+  paseo.emit(agentId, {
+    status: 'turn-ended', agentId, turnId: 'done', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'report', reportMarkdown: 'The posts are 90 cm apart.' }),
+  });
+  const archiveWorkspace = paseo.archiveWorkspace.bind(paseo);
+  paseo.archiveWorkspace = async () => { throw new Error('Paseo is offline'); };
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Delete permanently' }).click();
+
+  await expect(page).toHaveURL(/\/library\/archived$/);
+  await expect(page.getByRole('status')).toHaveText('Paseo cleanup pending for 1 workspace.');
+  expect((await page.request.get('/api' + url)).status()).toBe(404);
+  paseo.archiveWorkspace = archiveWorkspace;
+  await expect(page.getByText('Paseo cleanup pending', { exact: false })).toHaveCount(0, { timeout: 7_000 });
 });
