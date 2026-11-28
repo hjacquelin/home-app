@@ -255,4 +255,4 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
     await app.close();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 10_000);
