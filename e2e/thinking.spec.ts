@@ -33,3 +33,36 @@ test('starts thinking from a Capture and approves a proposed AI task without run
   await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
   expect(paseo.launches).toHaveLength(1);
 });
+
+test('hides Archived Topics from new context choices and explains a stale selection', async ({ page, paseo }) => {
+  const save = async (text: string) => (await page.request.post('/api/captures', {
+    data: { text, requestId: randomUUID() },
+  })).json();
+  const current = await save('Repair the garden gate.');
+  const context = await save('Use the brass hinge.');
+  await save('Measure the gate opening.');
+  const contextUrl = '/api/topics/' + context.id;
+
+  await page.goto('/topics/' + current.id);
+  const openPicker = () => page.getByRole('button', { name: 'Think it through with AI' }).click();
+  const contextChoice = page.getByRole('checkbox', { name: 'Use the brass hinge.' });
+  await openPicker();
+  await contextChoice.check();
+  expect((await page.request.post(contextUrl + '/archive')).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Restore the included Topics before using them as AI context.');
+  expect(paseo.launches).toHaveLength(0);
+
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await openPicker();
+  await expect(page.getByRole('checkbox', { name: 'Measure the gate opening.' })).toBeVisible();
+  await expect(contextChoice).toHaveCount(0);
+
+  expect((await page.request.post(contextUrl + '/restore')).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await openPicker();
+  await contextChoice.check();
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect.poll(() => paseo.launches.length).toBe(1);
+  expect(paseo.launches[0].context).toContain(context.id);
+});

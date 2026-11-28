@@ -15,7 +15,7 @@ export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel 
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [loadingFailed, setLoadingFailed] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [launchFailed, setLaunchFailed] = useState(false);
+  const [launchError, setLaunchError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,11 +31,11 @@ export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel 
     event.preventDefault();
     if (starting) return;
     setStarting(true);
-    setLaunchFailed(false);
+    setLaunchError('');
     try {
       onStarted(await (taskId ? runAiTask(topicId, taskId, included) : startThinking(topicId, captureId!, included, requestId)));
-    } catch {
-      setLaunchFailed(true);
+    } catch (error) {
+      setLaunchError(error instanceof Error ? error.message : 'Home couldn’t confirm the session. Try again.');
       setStarting(false);
     }
   }
@@ -64,7 +64,7 @@ export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel 
           </fieldset>
         )}
         {loadingFailed && <p className="error" role="alert">Home couldn’t load other Topics.</p>}
-        {launchFailed && <p className="error" role="alert">Home couldn’t confirm the session. Try again.</p>}
+        {launchError && <p className="error" role="alert">{launchError}</p>}
         <div className="actions">
           <button className="primary" type="submit" disabled={starting}>{starting ? 'Starting…' : taskId ? 'Start AI task' : 'Start thinking with AI'}</button>
           <button type="button" onClick={onCancel} disabled={starting}>Cancel</button>
