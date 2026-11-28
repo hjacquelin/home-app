@@ -50,6 +50,13 @@ export class ThinkingStore {
     `);
   }
 
+  deleteTopicSessions(topicId: string): void {
+    this.database.prepare(`
+      DELETE FROM thinking_turns WHERE session_id IN (SELECT id FROM thinking_sessions WHERE topic_id = ?)
+    `).run(topicId);
+    this.database.prepare('DELETE FROM thinking_sessions WHERE topic_id = ?').run(topicId);
+  }
+
   begin(topic: Topic, captureId: string, includedTopics: Topic[], id: string, config: AiOptions) {
     const includedIds = JSON.stringify(includedTopics.map(topic => topic.id));
     return immediateTransaction(this.database, () => {

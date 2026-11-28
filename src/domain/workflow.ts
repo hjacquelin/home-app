@@ -34,8 +34,8 @@ export interface InitiativeSpec {
 }
 
 export interface Initiative {
-  sourceTopicId: string;
-  sourceCaptureId: string;
+  sourceTopicId: string | null;
+  sourceCaptureId: string | null;
   summary: string;
   createdAt: string;
   spec: InitiativeSpec | null;
@@ -44,8 +44,8 @@ export interface Initiative {
 export interface InitiativeEvent extends Capture {
   kind: 'initiative-started' | 'initiative-linked' | 'spec-linked';
   initiativeTopicId: string;
-  sourceTopicId: string;
-  sourceCaptureId: string;
+  sourceTopicId: string | null;
+  sourceCaptureId: string | null;
   specReference: string | null;
 }
 
@@ -55,6 +55,7 @@ export interface Topic {
   id: string;
   title: string | null;
   archivedAt: string | null;
+  deletionBlocker?: string;
   lastRevisitedAt: string | null;
   captures: Capture[];
   thread: ThreadEntry[];

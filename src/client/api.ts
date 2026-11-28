@@ -4,13 +4,17 @@ import type { Focus } from '../domain/focus.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
 import type { CapturePreview, Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
-async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
+async function request(url: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(url, options);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.message === 'string' ? body.message : 'Home request failed (' + response.status + ')');
   }
-  return response.json() as Promise<T>;
+  return response;
+}
+
+async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
+  return (await request(url, options)).json() as Promise<T>;
 }
 
 export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/library', { signal });
@@ -20,6 +24,10 @@ export const getArchivedTopics = (signal: AbortSignal) =>
 
 export const setTopicArchived = (id: string, archived: boolean) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id) + (archived ? '/archive' : '/restore'), { method: 'POST' });
+
+export async function deleteTopic(id: string): Promise<void> {
+  await request('/api/topics/' + encodeURIComponent(id), { method: 'DELETE' });
+}
 
 export const getTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id), { signal });

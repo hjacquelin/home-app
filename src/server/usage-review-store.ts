@@ -105,6 +105,8 @@ export class UsageReviewStore {
     `).get(id) as { status: UsageReview['status']; hostId: string | null; agentId: string | null; result: string | null } | undefined;
     if (!row) return null;
     const result = row.result ? JSON.parse(row.result) as ReviewResult : null;
+    const captureExists = this.database.prepare('SELECT 1 FROM captures WHERE id = ?');
+    if (result) result.tasks = result.tasks.filter(task => captureExists.get(task.captureId));
     const taskExists = this.database.prepare('SELECT 1 FROM tasks WHERE request_id = ?');
     const archivedCapture = this.database.prepare(`
       SELECT 1 FROM captures JOIN topics ON topics.id = captures.topic_id
@@ -116,10 +118,5 @@ export class UsageReviewStore {
       createdTaskIds: result?.tasks.filter(task => taskExists.get(task.id)).map(task => task.id) ?? [],
       archivedTaskIds: result?.tasks.filter(task => archivedCapture.get(task.captureId)).map(task => task.id) ?? [],
     };
-  }
-
-  topicForCapture(id: string): string | null {
-    const row = this.database.prepare('SELECT topic_id AS topicId FROM captures WHERE id = ?').get(id);
-    return row ? String(row.topicId) : null;
   }
 }

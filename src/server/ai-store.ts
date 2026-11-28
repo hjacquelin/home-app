@@ -124,6 +124,16 @@ export class AiStore {
     });
   }
 
+  deleteTopicRuns(topicId: string): void {
+    const topicRuns = 'SELECT id FROM ai_runs WHERE topic_id = ?';
+    for (const table of ['ticket_draft_reports', 'ai_reports', 'ticket_proposals', 'ai_successful_turns']) {
+      this.database.prepare(`DELETE FROM ${table} WHERE run_id IN (${topicRuns})`).run(topicId);
+    }
+    this.database.prepare('DELETE FROM ai_runs WHERE topic_id = ?').run(topicId);
+    this.database.prepare('DELETE FROM ticket_draft_tasks WHERE topic_id = ?').run(topicId);
+    this.database.prepare('DELETE FROM ai_workspaces WHERE topic_id = ?').run(topicId);
+  }
+
   begin(topic: Topic, task: Task, config: AiConfiguration, createdAt: string, includedTopics: Topic[] = []): BeginRun {
     return immediateTransaction(this.database, () => this.beginRun(topic, task.id, task.text, config, createdAt, includedTopics));
   }
