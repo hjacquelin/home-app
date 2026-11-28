@@ -22,6 +22,9 @@ export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/libra
 export const getArchivedTopics = (signal: AbortSignal) =>
   readJson<CapturePreview[]>('/api/library/archived', { signal });
 
+export const getPendingWorkspaceCleanup = (signal: AbortSignal) =>
+  readJson<{ pending: number }>('/api/library/pending-workspace-cleanup', { signal });
+
 export const setTopicArchived = (id: string, archived: boolean) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id) + (archived ? '/archive' : '/restore'), { method: 'POST' });
 

@@ -12,6 +12,8 @@ import { registerThinking } from './thinking.ts';
 import { registerUsageReview } from './usage-review.ts';
 import { workspaceProvisioner } from './paseo-workspace.ts';
 
+import { registerWorkspaceCleanup } from './workspace-cleanup.ts';
+
 interface AppOptions {
   databasePath: string;
   now?: () => Date;
@@ -97,10 +99,14 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     store.setTopicArchived(request.params.topicId, null) ??
       reply.code(404).send({ message: 'Topic not found.' }));
 
+  const workspaceCleanup = registerWorkspaceCleanup(app, store.workspaceCleanup,
+    ai ? [ai.paseo, ...(ai.draftHost ? [ai.draftHost.paseo] : [])] : []);
+
   app.delete<{ Params: TopicParams }>('/api/topics/:topicId', (request, reply) => {
     const result = store.deleteTopic(request.params.topicId);
     if (result === 'missing') return reply.code(404).send({ message: 'Topic not found.' });
     if (result !== 'deleted') return reply.code(409).send({ message: result });
+    workspaceCleanup.retry();
     return reply.code(204).send();
   });
 
@@ -173,6 +179,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   registerFocus(app, store.focus);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
+    workspaceCleanup.stop();
     await stopReminders();
     stopUsageReview();
     stopThinking();

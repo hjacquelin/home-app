@@ -12,6 +12,7 @@ import { FocusStore } from './focus-store.ts';
 import { ThinkingStore } from './thinking-store.ts';
 import { UsageReviewStore } from './usage-review-store.ts';
 
+import { WorkspaceCleanupStore } from './workspace-cleanup-store.ts';
 import { WayfinderStore } from './wayfinder-store.ts';
 
 type EntrySave =
@@ -22,6 +23,7 @@ export class WorkflowStore {
   private readonly database: DatabaseSync;
   readonly ai: AiStore;
   readonly wayfinder: WayfinderStore;
+  readonly workspaceCleanup: WorkspaceCleanupStore;
   readonly thinking: ThinkingStore;
   readonly usageReview: UsageReviewStore;
   readonly reminders: ReminderStore;
@@ -83,6 +85,7 @@ export class WorkflowStore {
     });
     this.ai = new AiStore(this.database, draftBrowser);
     this.wayfinder = new WayfinderStore(this.database);
+    this.workspaceCleanup = new WorkspaceCleanupStore(this.database);
     this.thinking = new ThinkingStore(this.database, this.ai);
     this.reminders = new ReminderStore(this.database);
     this.initiatives = new InitiativeStore(this.database);
@@ -309,15 +312,7 @@ export class WorkflowStore {
       SELECT 1 FROM wayfinder_runs WHERE topic_id = ? AND status NOT IN ('completed', 'no-map')
       LIMIT 1
     `).get(id, id, id);
-    if (unfinished) return 'Wait for work on this Topic to finish before deleting it.';
-
-    const workspace = this.database.prepare(`
-      SELECT 1 FROM ai_workspaces WHERE topic_id = ?
-      UNION ALL
-      SELECT 1 FROM wayfinder_runs WHERE topic_id = ?
-      LIMIT 1
-    `).get(id, id);
-    return workspace ? 'This Topic needs Paseo workspace cleanup before Home can delete it.' : null;
+    return unfinished ? 'Wait for work on this Topic to finish before deleting it.' : null;
   }
 
   deleteTopic(id: string) {
@@ -330,6 +325,7 @@ export class WorkflowStore {
       if (blocker) return blocker;
 
       this.focus.clearTopic(id);
+      this.workspaceCleanup.enqueueExclusiveWorkspaces(id);
       this.wayfinder.deleteTopicRuns(id);
       this.thinking.deleteTopicSessions(id);
       this.ai.deleteTopicRuns(id);

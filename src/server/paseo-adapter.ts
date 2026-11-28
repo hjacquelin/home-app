@@ -25,9 +25,12 @@ export interface LaunchIntent extends Omit<RunIntent, 'model'> {
   model: string;
 }
 
-export interface SessionAddress {
+export interface WorkspaceAddress {
   hostId: string;
   workspaceId: string;
+}
+
+export interface SessionAddress extends WorkspaceAddress {
   agentId: string;
 }
 
@@ -60,5 +63,6 @@ export interface PaseoAdapter {
   observe(intent: LaunchIntent, listener: (observation: RunObservation) => void, recovery?: RunRecovery): Promise<() => void>;
   findSession(intent: LaunchIntent): Promise<SessionAddress | null>;
   launch(intent: LaunchIntent): Promise<SessionAddress>;
+  archiveWorkspace(address: WorkspaceAddress): Promise<void>;
   close(): Promise<void>;
 }
