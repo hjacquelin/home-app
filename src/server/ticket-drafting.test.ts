@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +7,7 @@ import type { PaseoAgentHandle } from '@getpaseo/client';
 import { expect, test } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
+import type { LaunchIntent } from './paseo-adapter.ts';
 import { PaseoTranscript } from './paseo-transcript.ts';
 
 test('Paseo transcript distinguishes a submitted approval from provider and assistant text', async () => {
@@ -180,5 +181,102 @@ test('Home fails closed when the Paseo adapter cannot isolate ticket drafts', as
     expect(paseo.workspaces).toHaveLength(0);
   } finally {
     await app.close();
+  }
+});
+
+function draftLifecycleFixture(draft: FakePaseo) {
+  const repository = mkdtempSync(join(tmpdir(), 'home-draft-lifecycle-'));
+  const tracker = join(repository, 'docs', 'agents');
+  mkdirSync(tracker, { recursive: true });
+  writeFileSync(join(tracker, 'issue-tracker.md'),
+    '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md');
+  const app = createApp({ databasePath: ':memory:', ai: { paseo: new FakePaseo(), repository,
+    draftHost: { paseo: draft, projects: { [repository]: { repository: '/draft/gate' } } },
+  } });
+  return {
+    app,
+    async startInitiative() {
+      const capture = (await app.inject({ method: 'POST', url: '/api/captures',
+        payload: { text: 'Fix the gate', requestId: randomUUID() },
+      })).json();
+      const initiative = (await app.inject({
+        method: 'POST', url: '/api/topics/' + capture.id + '/captures/' + capture.captures[0].id + '/initiative',
+        payload: { title: 'Repair the gate', summary: 'Keep the gate usable', specReference: 'https://example.com/spec' },
+      })).json();
+      const url = '/api/topics/' + initiative.id;
+      expect((await app.inject({ method: 'POST', url: url + '/spec/approve' })).statusCode).toBe(200);
+      return url;
+    },
+    async close() {
+      await app.close();
+      rmSync(repository, { recursive: true, force: true });
+    },
+  };
+}
+
+test('returns 404 when the Initiative is deleted during draft host verification', async () => {
+  const checking = Promise.withResolvers<void>();
+  const verified = Promise.withResolvers<string>();
+  const draft = new class extends FakePaseo {
+    override async hostId() {
+      checking.resolve();
+      return verified.promise;
+    }
+  }();
+  const { app, startInitiative, close } = draftLifecycleFixture(draft);
+  try {
+    const url = await startInitiative();
+    const drafting = Promise.resolve(app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' }));
+    await checking.promise;
+    await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+    verified.resolve('isolated-host');
+    expect((await drafting).statusCode).toBe(404);
+    expect(draft.launches).toEqual([]);
+  } finally {
+    verified.resolve('isolated-host');
+    await close();
+  }
+});
+
+test('retains the dedicated draft workspace when tickets are published before the launch response is lost', async () => {
+  const response = Promise.withResolvers<void>();
+  const draft = new class extends FakePaseo {
+    override async hostId() { return 'isolated-host'; }
+    override async launch(intent: LaunchIntent): ReturnType<FakePaseo['launch']> {
+      await super.launch(intent);
+      await response.promise;
+      throw new Error('Launch response lost after the result arrived');
+    }
+  }();
+  const { app, startInitiative, close } = draftLifecycleFixture(draft);
+  try {
+    const url = await startInitiative();
+    const drafting = Promise.resolve(app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' }));
+    await expect.poll(() => draft.launches.length).toBe(1);
+    const { id, agentId, workspaceId } = draft.launches[0];
+    const markdown = '# Repair the gate\n\nStatus: ready-for-agent\n\nBlocked by: None\n';
+    const approval = 'Approve tickets ' + createHash('sha256')
+      .update(JSON.stringify([['01-repair.md', markdown]])).digest('hex');
+    draft.emit(agentId, {
+      status: 'turn-ended', agentId, turnId: 'proposal', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, runId: id, agentId, kind: 'ticket_proposal',
+        tickets: [{ number: '01', slug: 'repair', markdown }],
+      }),
+    }, {
+      status: 'turn-ended', agentId, turnId: 'approval', outcome: 'completed',
+      userMessage: approval, finalMessage: null,
+    });
+
+    expect((await app.inject('/api/reports/' + id)).statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(409);
+    response.resolve();
+    expect((await drafting).statusCode).toBe(202);
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+    await expect.poll(() => draft.archivedWorkspaces).toEqual([workspaceId]);
+  } finally {
+    response.resolve();
+    await close();
   }
 });

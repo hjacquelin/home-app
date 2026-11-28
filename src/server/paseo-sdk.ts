@@ -108,16 +108,16 @@ export class PaseoSdk implements PaseoAdapter {
     let failed = false;
     let scheduled = false;
     let reconciling = false;
-    let recoverDraftHistory = Boolean(intent.ticketDraft);
+    let recoverHistory = Boolean(recovery?.checkedTurns);
 
     async function sync() {
       const revision = lifecycleRevision;
       const knownTurns = new Set([...pending, ...(recovery?.successfulTurns() ?? [])]);
-      const checked = recoverDraftHistory ? new Set(recovery?.checkedDraftTurns?.()) : undefined;
+      const checked = recoverHistory ? new Set(recovery?.checkedTurns?.()) : undefined;
       const messages = await transcript.finalMessages(knownTurns, Boolean(intent.ticketDraft), checked);
       const snapshot = (await agent.refresh())?.agent;
       if (!observing || revision !== lifecycleRevision || snapshot?.workspaceId !== intent.workspaceId) return;
-      recoverDraftHistory = false;
+      recoverHistory = false;
       for (const [turnId, { assistant, user }] of messages) {
         if (!observing) return;
         if (!assistant && !user) continue;
@@ -163,12 +163,12 @@ export class PaseoSdk implements PaseoAdapter {
       switch (event.type) {
         case 'replacement':
           transcript.reset();
-          recoverDraftHistory = Boolean(intent.ticketDraft);
+          recoverHistory = Boolean(recovery?.checkedTurns);
           lifecycleRevision++;
           schedule();
           break;
         case 'subscription_restored':
-          recoverDraftHistory = Boolean(intent.ticketDraft);
+          recoverHistory = Boolean(recovery?.checkedTurns);
           lifecycleRevision++;
           schedule();
           break;

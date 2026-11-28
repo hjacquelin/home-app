@@ -17,6 +17,8 @@ type SessionRow = Omit<ThinkingSession, 'session' | 'result'> & {
   result: string | null;
 };
 
+type PendingSession = RunIntent & { hostId: string | null; confirmed: number };
+
 export class ThinkingStore {
   private readonly database: DatabaseSync;
   private readonly ai: AiStore;
@@ -83,6 +85,21 @@ export class ThinkingStore {
       `).run(id, topic.id, captureId, includedIds, run.context, run.agentId, run.model);
       return { status: 'created' as const, run, workspace };
     });
+  }
+
+  pending(): PendingSession[] {
+    const rows = this.database.prepare(`
+      SELECT s.id, s.topic_id AS topicId, s.capture_id AS taskId, s.context, s.agent_id AS agentId,
+        s.model, s.host_id AS hostId, s.session_confirmed AS confirmed, w.workspace_id AS workspaceId
+      FROM thinking_sessions s JOIN ai_workspaces w ON w.topic_id = s.topic_id
+      WHERE s.status <> 'ready' AND (s.status <> 'unfinished' OR s.host_id IS NOT NULL)
+    `).all() as unknown as PendingSession[];
+    return rows.map(row => ({ ...row, task: 'Think it through with AI', purpose: 'think' }));
+  }
+
+  checkedTurns(id: string): string[] {
+    return this.database.prepare('SELECT turn_id FROM thinking_turns WHERE session_id = ?')
+      .all(id).map(row => String(row.turn_id));
   }
 
   bindLaunch(run: RunIntent, hostId: string, model: string): LaunchIntent {

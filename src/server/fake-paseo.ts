@@ -25,8 +25,8 @@ export class FakePaseo implements PaseoAdapter {
     this.listeners.set(run.agentId, listener);
     const history = this.transcript.get(run.agentId);
     const replayed = new Set(recovery?.successfulTurns() ?? []);
-    if (run.ticketDraft) {
-      const checked = new Set(recovery?.checkedDraftTurns?.() ?? []);
+    if (recovery?.checkedTurns) {
+      const checked = new Set(recovery?.checkedTurns?.() ?? []);
       for (const [turnId, turn] of history ?? []) {
         if (turn.outcome === 'completed' && !checked.has(turnId)) replayed.add(turnId);
       }

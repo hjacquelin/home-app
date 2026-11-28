@@ -1,3 +1,5 @@
+import { resolveIncludedTopics } from './topic-context.ts';
+import { rejectArchivedTopic, topicWriteGuard } from './topic-write-guard.ts';
 import type { FastifyInstance } from 'fastify';
 import { resolve } from 'node:path';
 import type { PaseoBrowserOrigin } from '../domain/ai.ts';
@@ -131,7 +133,7 @@ export function registerAiRuns(
     const existing = inFlight.get(run.id);
     if (existing) return existing;
 
-    const work = (async () => {
+    const work = store.duringTopicWork(run.topicId, async () => {
       try {
         const hostId = await paseo.hostId();
         if (isolatedProject && !run.hostId && hostId === await config.paseo.hostId()) {
@@ -143,9 +145,11 @@ export function registerAiRuns(
         if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) return;
         const launch = store.ai.bindLaunch(run, hostId, model);
         if (isolatedProject) {
-          if (mustConfirm && await paseo.createWorkspace({ ...workspace, workspaceId: run.workspaceId,
-            repository: isolatedProject.repository, projectId: isolatedProject.projectId ?? null }) !== run.workspaceId) {
-            throw new Error('Paseo returned a different draft workspace.');
+          if (mustConfirm) {
+            const workspaceId = await paseo.createWorkspace({ ...workspace, workspaceId: run.workspaceId,
+              repository: isolatedProject.repository, projectId: isolatedProject.projectId ?? null });
+            if (workspaceId !== run.workspaceId) throw new Error('Paseo returned a different draft workspace.');
+            store.ai.establishDraftWorkspace(launch);
           }
         } else {
           await provisionWorkspace(workspace);
@@ -166,7 +170,7 @@ export function registerAiRuns(
             }
           }, {
             successfulTurns: () => store.ai.uncheckedSuccessfulTurns(run.id),
-            ...(run.ticketDraft && { checkedDraftTurns: () => store.ai.checkedDraftTurns(run.id) }),
+            ...(run.ticketDraft && { checkedTurns: () => store.ai.checkedDraftTurns(run.id) }),
             subscriptionLost: () => stopObserving(run.id),
           });
           if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) {
@@ -189,7 +193,7 @@ export function registerAiRuns(
       } catch (error) {
         if (!stopping) app.log.warn({ err: error, runId: run.id }, 'Home could not reconcile the Paseo run');
       }
-    })().finally(() => inFlight.delete(run.id));
+    }).finally(() => inFlight.delete(run.id));
     inFlight.set(run.id, work);
     return work;
   }
@@ -221,12 +225,13 @@ export function registerAiRuns(
   app.post<{ Params: { reportId: string } }>('/api/reports/:reportId/review', (request, reply) => {
     const report = store.ai.report(request.params.reportId);
     if (!report) return reply.code(404).send({ message: 'Report not found.' });
-    if (store.isTopicArchived(report.topicId)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
+    const archived = rejectArchivedTopic(store, report.topicId, reply);
+    if (archived) return archived;
     store.ai.reviewReport(report.id, now().toISOString());
     return reply.code(204).send();
   });
 
-  app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/runs', async (request, reply) => {
+  app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/runs', topicWriteGuard(store), async (request, reply) => {
     const topic = store.getTopic(request.params.topicId);
     if (!topic?.initiative) return reply.code(404).send({ message: 'Initiative not found.' });
     const spec = topic.initiative.spec;
@@ -255,14 +260,21 @@ export function registerAiRuns(
         return reply.code(503).send({ message: 'Home could not verify both Paseo hosts. Check the host connections and retry.' });
       }
     }
-    if (store.isTopicArchived(topic.id)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
-    const intent = store.ai.beginTicketDraft(topic, spec.reference,
+    const archived = rejectArchivedTopic(store, topic.id, reply);
+    if (archived) return archived;
+    const current = store.getTopic(topic.id);
+    if (!current?.initiative) return reply.code(404).send({ message: 'Initiative not found.' });
+    const currentSpec = current.initiative.spec;
+    if (!currentSpec?.approvedAt || currentSpec.reference !== spec.reference) {
+      return reply.code(409).send({ message: 'Approve the linked Spec before drafting tickets.' });
+    }
+    const intent = store.ai.beginTicketDraft(current, currentSpec.reference,
       { ...project, model: config.draftHost ? undefined : config.model }, now().toISOString(), Boolean(config.draftHost));
     if (intent.status !== 'ineligible') await reconcile(intent.run);
     return reply.code(202).send(store.getTopic(topic.id));
   });
 
-  app.post<{ Params: { topicId: string; taskId: string }; Body: { includedTopicIds?: unknown } }>('/api/topics/:topicId/tasks/:taskId/runs', async (request, reply) => {
+  app.post<{ Params: { topicId: string; taskId: string }; Body: { includedTopicIds?: unknown } }>('/api/topics/:topicId/tasks/:taskId/runs', topicWriteGuard(store), async (request, reply) => {
     const { topicId, taskId } = request.params;
     const topic = store.getTopic(topicId);
     const task = topic?.thread.find(entry => entry.kind === 'task' && entry.id === taskId);
@@ -275,19 +287,14 @@ export function registerAiRuns(
     if (!Array.isArray(includedTopicIds) || !includedTopicIds.every(validRequestId)) {
       return reply.code(400).send({ message: 'Choose valid Topics to include.' });
     }
-    const includedTopics = [...new Set(includedTopicIds)].filter(id => id !== topicId).map(id => store.getTopic(id));
-    if (!includedTopics.every(included => included !== null)) {
-      return reply.code(404).send({ message: 'An included Topic was not found.' });
-    }
-    if (includedTopics.some(included => included.archivedAt !== null)) {
-      return reply.code(409).send({ message: 'Restore the included Topics before using them as AI context.' });
-    }
+    const included = resolveIncludedTopics([...new Set(includedTopicIds)].filter(id => id !== topicId), id => store.getTopic(id));
+    if (included.status) return reply.code(included.status).send({ message: included.message });
     const project = config.initiativeProjects?.[topicId] ?? config;
     const workspace = store.ai.workspace(topicId);
     if (workspace && (workspace.repository !== project.repository || workspace.projectId !== (project.projectId ?? null))) {
       return reply.code(409).send({ message: 'This Topic already has a Paseo workspace in a different project.' });
     }
-    const intent = store.ai.begin(topic, task, { ...project, model: config.model, resultDirectory }, now().toISOString(), includedTopics);
+    const intent = store.ai.begin(topic, task, { ...project, model: config.model, resultDirectory }, now().toISOString(), included.topics);
     if (intent.status === 'ineligible') return reply.code(409).send({ message: 'Choose an open AI task.' });
     await reconcile(intent.run);
     return reply.code(202).send(store.getTopic(topicId));

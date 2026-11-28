@@ -20,11 +20,11 @@ export class WorkspaceCleanupStore {
       WITH workspace_references(topic_id, host_id, workspace_id, owned) AS (
         SELECT topic_id, host_id, workspace_id, established FROM ai_workspaces
         UNION ALL
-        SELECT topic_id, host_id, draft_workspace_id, dispatched
+        SELECT topic_id, host_id, draft_workspace_id, (draft_workspace_established OR dispatched)
           FROM ai_runs WHERE draft_workspace_id IS NOT NULL
         UNION ALL
         SELECT topic_id, host_id, json_extract(intent, '$.workspace.workspaceId'),
-          confirmed AND json_extract(intent, '$.workspace.topicId') = 'wayfinder:' || id
+          (workspace_established OR confirmed) AND json_extract(intent, '$.workspace.topicId') = 'wayfinder:' || id
           FROM wayfinder_runs
       )
       INSERT OR IGNORE INTO pending_workspace_archives (host_id, workspace_id)

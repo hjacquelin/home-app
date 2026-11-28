@@ -21,8 +21,8 @@ export class PaseoTranscript {
     this.generation++;
   }
 
-  async finalMessages(turns: Set<string>, includeUser = false, recoverDraft?: Set<string>): Promise<Map<string, TurnMessages>> {
-    if (!turns.size && !recoverDraft) return new Map();
+  async finalMessages(turns: Set<string>, includeUser = false, recoverHistory?: Set<string>): Promise<Map<string, TurnMessages>> {
+    if (!turns.size && !recoverHistory) return new Map();
     const generation = this.generation;
     const messages = new Map<string, TurnMessages>();
     const completed = new Set<string>();
@@ -30,9 +30,9 @@ export class PaseoTranscript {
       && page.agentId === this.agent.id && page.agent?.workspaceId === this.workspaceId;
     const collect = (page: TimelinePage) => {
       for (const { turnId, item, seqEnd, turnMetrics } of page.entries) {
-        if (!turnId || (!turns.has(turnId) && (!recoverDraft || recoverDraft.has(turnId)))) continue;
+        if (!turnId || (!turns.has(turnId) && (!recoverHistory || recoverHistory.has(turnId)))) continue;
         // Paseo stamps durable footer metrics when a live turn completes.
-        if (recoverDraft && turnMetrics?.length) completed.add(turnId);
+        if (recoverHistory && turnMetrics?.length) completed.add(turnId);
         const turn = messages.get(turnId) ?? {};
         if (item.type === 'assistant_message' && (!turn.assistant || turn.assistant.seq < seqEnd)) {
           turn.assistant = { seq: seqEnd, text: item.text };
@@ -67,7 +67,7 @@ export class PaseoTranscript {
     // Cold starts and epoch changes need a tail read. A turn that straddles
     // the cursor may also need its complete page even after forward catch-up.
     const complete = () => [...messages.values()].filter(turn => turn.assistant && (!includeUser || turn.user)).length;
-    if (recoverDraft || !latest || complete() < turns.size) {
+    if (recoverHistory || !latest || complete() < turns.size) {
       let page = await this.agent.timeline.refetch({ direction: 'tail', projection: 'canonical', wholeTurns: true, limit: 50 });
       if (!valid(page)) return new Map();
       if (latest?.epoch !== page.epoch) {
@@ -76,7 +76,7 @@ export class PaseoTranscript {
       }
       latest = page.endCursor;
       collect(page);
-      while ((recoverDraft || complete() < turns.size) && page.hasOlder && page.startCursor) {
+      while ((recoverHistory || complete() < turns.size) && page.hasOlder && page.startCursor) {
         const before = page.startCursor;
         page = await this.agent.timeline.refetch({
           direction: 'before', cursor: before, projection: 'canonical', wholeTurns: true, limit: 50,

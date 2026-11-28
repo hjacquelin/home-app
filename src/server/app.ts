@@ -1,3 +1,4 @@
+import { topicWriteGuard } from './topic-write-guard.ts';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply } from 'fastify';
@@ -50,20 +51,6 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     }
   });
 
-  app.addHook('preHandler', (request, reply, done) => {
-    const route = request.routeOptions.url;
-    if (route?.startsWith('/api/topics/:topicId') && request.method !== 'GET' &&
-        !(route === '/api/topics/:topicId' && request.method === 'DELETE') &&
-        !['/api/topics/:topicId/archive', '/api/topics/:topicId/restore', '/api/topics/:topicId/revisit'].includes(route)) {
-      const { topicId } = request.params as TopicParams;
-      if (store.isTopicArchived(topicId)) {
-        reply.code(409).send({ message: 'Restore this Topic before making changes.' });
-        return;
-      }
-    }
-    done();
-  });
-
   function saveCapture(body: CaptureBody | undefined, reply: FastifyReply, topicId?: string) {
     const text = captureText(body?.text);
     const requestId = body?.requestId;
@@ -85,7 +72,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   }
 
   app.post<{ Body: CaptureBody }>('/api/captures', (request, reply) => saveCapture(request.body, reply));
-  app.post<{ Params: TopicParams; Body: CaptureBody }>('/api/topics/:topicId/captures', (request, reply) =>
+  app.post<{ Params: TopicParams; Body: CaptureBody }>('/api/topics/:topicId/captures', topicWriteGuard(store), (request, reply) =>
     saveCapture(request.body, reply, request.params.topicId));
 
   app.get('/api/library', () => store.getLibrary());
@@ -115,7 +102,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
       reply.code(404).send({ message: 'Topic not found.' });
   });
 
-  app.patch<{ Params: TopicParams; Body: { title?: unknown } }>('/api/topics/:topicId', (request, reply) => {
+  app.patch<{ Params: TopicParams; Body: { title?: unknown } }>('/api/topics/:topicId', topicWriteGuard(store), (request, reply) => {
     const title = captureText(request.body?.title)?.trim();
     if (!title) return reply.code(400).send({ message: 'Enter a Topic name.' });
     return store.renameTopic(request.params.topicId, title) ??
@@ -135,7 +122,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     return reply.code(204).send();
   });
 
-  app.post<{ Params: TopicParams; Body: CaptureBody & { kind?: unknown } }>('/api/topics/:topicId/notes', (request, reply) => {
+  app.post<{ Params: TopicParams; Body: CaptureBody & { kind?: unknown } }>('/api/topics/:topicId/notes', topicWriteGuard(store), (request, reply) => {
     const { kind, text: input, requestId } = request.body ?? {};
     const text = captureText(input);
     if (kind !== 'reflection' && kind !== 'takeaway') {
@@ -150,7 +137,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
   });
 
-  app.post<{ Params: TopicParams; Body: CaptureBody & { owner?: unknown } }>('/api/topics/:topicId/tasks', (request, reply) => {
+  app.post<{ Params: TopicParams; Body: CaptureBody & { owner?: unknown } }>('/api/topics/:topicId/tasks', topicWriteGuard(store), (request, reply) => {
     const { owner, text: input, requestId } = request.body ?? {};
     const text = captureText(input);
     if (!text) return reply.code(400).send({ message: 'Enter a task to save.' });
@@ -163,7 +150,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     return reply.code(result.status === 'created' ? 201 : 200).send(result.topic);
   });
 
-  app.post<{ Params: TopicParams & { taskId: string } }>('/api/topics/:topicId/tasks/:taskId/complete', (request, reply) => {
+  app.post<{ Params: TopicParams & { taskId: string } }>('/api/topics/:topicId/tasks/:taskId/complete', topicWriteGuard(store), (request, reply) => {
     const { topicId, taskId } = request.params;
     if (store.ai.isTicketDraftTask(taskId)) return reply.code(409).send({ message: 'Home completes the drafting task after publication.' });
     return store.completeTask(topicId, taskId, now().toISOString()) ??
@@ -176,13 +163,13 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   const stopWayfinder = registerWayfinder(app, store, now, validRequestId, ai, provisionWorkspace);
   const stopUsageReview = registerUsageReview(app, store, now, validRequestId, ai);
   registerInitiatives(app, store, now, topicId => ai?.initiativeProjects?.[topicId]?.repository ?? ai?.repository ?? repoPath);
-  registerFocus(app, store.focus);
+  registerFocus(app, store);
   const stopReminders = registerReminders(app, store.reminders, now, reminders);
   app.addHook('onClose', async () => {
     workspaceCleanup.stop();
     await stopReminders();
     stopUsageReview();
-    stopThinking();
+    await stopThinking();
     await stopWayfinder();
     await stopAiRuns();
     store.close();

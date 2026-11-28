@@ -50,7 +50,7 @@ export type RunObservation = TurnEnded
 
 export interface RunRecovery {
   successfulTurns(): string[];
-  checkedDraftTurns?(): string[];
+  checkedTurns?(): string[];
   subscriptionLost(): void;
 }
 

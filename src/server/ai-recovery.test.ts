@@ -43,6 +43,12 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
       await app.inject({ method: 'POST', url: runUrl });
       return paseo.launches[0];
     },
+    async archive() {
+      return app.inject({ method: 'POST', url: topicUrl + '/archive' });
+    },
+    async remove() {
+      return app.inject({ method: 'DELETE', url: topicUrl });
+    },
     async task() {
       const topic = (await app.inject(topicUrl)).json<Topic>();
       return topic.thread.find(entry => entry.kind === 'task');
@@ -240,6 +246,36 @@ it.each([true, false])('recovers an offline sidecar only when the completed turn
       await home.replayOpen('awaiting-reply');
     }
   } finally {
+    await home.close();
+  }
+});
+
+it('waits for dispatch when an unfinished AI run is actively recovering', async () => {
+  const retryEntered = Promise.withResolvers<void>();
+  const retryResponse = Promise.withResolvers<void>();
+  const paseo = new class extends LostResponsePaseo {
+    override async launch(intent: LaunchIntent) {
+      const address = await super.launch(intent);
+      retryEntered.resolve();
+      await retryResponse.promise;
+      return address;
+    }
+  }();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    paseo.emit(run.agentId, { status: 'unfinished' });
+    await home.archive();
+    await home.restart();
+    await retryEntered.promise;
+    expect(await home.task()).toMatchObject({ run: { status: 'unfinished' } });
+    expect((await home.remove()).statusCode).toBe(409);
+    retryResponse.resolve();
+    await expect.poll(home.task).toMatchObject({ run: { session: { nativeUrl: expect.any(String) } } });
+    expect((await home.remove()).statusCode).toBe(204);
+    await expect.poll(() => paseo.archivedWorkspaces).toEqual([run.workspaceId]);
+  } finally {
+    retryResponse.resolve();
     await home.close();
   }
 });
