@@ -240,15 +240,17 @@ export function UsageReviewResultScreen({ id, navigate }: { id: string; navigate
                 <legend>Choose follow-up tasks</legend>
                 {review.result.tasks.map(task => {
                   const created = review.createdTaskIds.includes(task.id);
+                  const archived = review.archivedTaskIds.includes(task.id);
                   return (
                     <div key={task.id}>
                       <label>
-                        <input type="checkbox" disabled={created} checked={created || selected.includes(task.id)} onChange={event => {
+                        <input type="checkbox" disabled={created || archived} checked={created || selected.includes(task.id)} onChange={event => {
                           setSelected(event.target.checked ? [...selected, task.id] : selected.filter(id => id !== task.id));
                         }} />
                         {task.text}
                       </label>
                       {created && <span role="status">Task created</span>}
+                      {!created && archived && <span className="muted">Restore the Topic to add this task.</span>}
                     </div>
                   );
                 })}

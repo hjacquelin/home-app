@@ -30,7 +30,7 @@ export class FocusStore {
   chooseTopic(id: string): boolean {
     const result = this.database.prepare(`
       INSERT INTO active_topic (singleton, topic_id)
-      SELECT 1, id FROM topics WHERE id = ?
+      SELECT 1, id FROM topics WHERE id = ? AND archived_at IS NULL
       ON CONFLICT (singleton) DO UPDATE SET topic_id = excluded.topic_id
     `).run(id);
     return result.changes > 0;
@@ -48,7 +48,7 @@ export class FocusStore {
       LEFT JOIN active_topic ON active_topic.topic_id = topics.id
       LEFT JOIN captures ON captures.topic_id = topics.id AND captures.is_original = 1
       LEFT JOIN tasks ON tasks.topic_id = topics.id AND tasks.completed_at IS NULL
-      WHERE active_topic.singleton IS NOT NULL OR tasks.id IS NOT NULL
+      WHERE topics.archived_at IS NULL AND (active_topic.singleton IS NOT NULL OR tasks.id IS NOT NULL)
       ORDER BY topics.rowid DESC, tasks.created_at, tasks.rowid
     `).all() as unknown as FocusRow[];
     const groups = new Map<string, UnfinishedWorkGroup>();

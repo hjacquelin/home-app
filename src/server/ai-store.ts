@@ -359,7 +359,9 @@ export class AiStore {
 
   pendingReports(): AiReport[] {
     return (this.database.prepare(reportProjection + `
-      WHERE ai_reports.reviewed_at IS NULL ORDER BY ai_reports.created_at DESC, ai_reports.rowid DESC
+      JOIN topics ON topics.id = ai_runs.topic_id
+      WHERE ai_reports.reviewed_at IS NULL AND topics.archived_at IS NULL
+      ORDER BY ai_reports.created_at DESC, ai_reports.rowid DESC
     `).all() as unknown as ReportRow[]).map(row => reportFromRow(row, this.draftBrowser));
   }
 

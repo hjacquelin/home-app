@@ -33,6 +33,9 @@ export function registerThinking(
     if (!includedTopics.every(included => included !== null)) {
       return reply.code(404).send({ message: 'An included Topic was not found.' });
     }
+    if (includedTopics.some(included => included.archivedAt !== null)) {
+      return reply.code(409).send({ message: 'Restore the included Topics before using them as AI context.' });
+    }
     if (!config || !provisionWorkspace) return reply.code(503).send({ message: 'Paseo is not configured.' });
     const intent = thinking.begin(topic, captureId, includedTopics, requestId, config);
     if (intent.status === 'conflict') return reply.code(409).send({ message: 'This request started a different session.' });

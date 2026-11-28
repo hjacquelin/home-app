@@ -203,8 +203,11 @@ export function registerAiRuns(
   }
 
   app.get('/api/reports/pending', () => store.ai.pendingReports());
-  app.get<{ Params: { reportId: string } }>('/api/reports/:reportId', (request, reply) =>
-    store.ai.report(request.params.reportId) ?? reply.code(404).send({ message: 'Report not found.' }));
+  app.get<{ Params: { reportId: string } }>('/api/reports/:reportId', (request, reply) => {
+    const report = store.ai.report(request.params.reportId);
+    return report ? { ...report, topicArchived: store.isTopicArchived(report.topicId) }
+      : reply.code(404).send({ message: 'Report not found.' });
+  });
   app.get<{ Params: { reportId: string; index: string } }>('/api/reports/:reportId/tickets/:index', (request, reply) => {
     const { reportId, index } = request.params;
     const saved = /^\d+$/.test(index) ? store.ai.ticketReference(reportId, Number(index)) : null;
@@ -213,10 +216,13 @@ export function registerAiRuns(
       ? reply.code(404).send({ message: 'Implementation ticket not found.' })
       : reply.header('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(text);
   });
-  app.post<{ Params: { reportId: string } }>('/api/reports/:reportId/review', (request, reply) =>
-    store.ai.reviewReport(request.params.reportId, now().toISOString())
-      ? reply.code(204).send()
-      : reply.code(404).send({ message: 'Report not found.' }));
+  app.post<{ Params: { reportId: string } }>('/api/reports/:reportId/review', (request, reply) => {
+    const report = store.ai.report(request.params.reportId);
+    if (!report) return reply.code(404).send({ message: 'Report not found.' });
+    if (store.isTopicArchived(report.topicId)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
+    store.ai.reviewReport(report.id, now().toISOString());
+    return reply.code(204).send();
+  });
 
   app.post<{ Params: { topicId: string } }>('/api/topics/:topicId/ticket-drafting/runs', async (request, reply) => {
     const topic = store.getTopic(request.params.topicId);
@@ -247,6 +253,7 @@ export function registerAiRuns(
         return reply.code(503).send({ message: 'Home could not verify both Paseo hosts. Check the host connections and retry.' });
       }
     }
+    if (store.isTopicArchived(topic.id)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
     const intent = store.ai.beginTicketDraft(topic, spec.reference,
       { ...project, model: config.draftHost ? undefined : config.model }, now().toISOString(), Boolean(config.draftHost));
     if (intent.status !== 'ineligible') await reconcile(intent.run);
@@ -269,6 +276,9 @@ export function registerAiRuns(
     const includedTopics = [...new Set(includedTopicIds)].filter(id => id !== topicId).map(id => store.getTopic(id));
     if (!includedTopics.every(included => included !== null)) {
       return reply.code(404).send({ message: 'An included Topic was not found.' });
+    }
+    if (includedTopics.some(included => included.archivedAt !== null)) {
+      return reply.code(409).send({ message: 'Restore the included Topics before using them as AI context.' });
     }
     const project = config.initiativeProjects?.[topicId] ?? config;
     const workspace = store.ai.workspace(topicId);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, decideThinking, getLibrary, getTopic, revisitTopic, runTicketDraft, startWayfinder } from './api.ts';
+import { completeTask, decideThinking, getArchivedTopics, getLibrary, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
@@ -31,6 +31,7 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
         <div className="library-links">
           <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
           <PageLink href="/library/initiatives" navigate={navigate} className="button preview">Initiatives</PageLink>
+          <PageLink href="/library/archived" navigate={navigate} className="button preview">Archived</PageLink>
         </div>
       </section>
       <div className="actions"><PageLink href="/usage-review" navigate={navigate} className="button">Review usage</PageLink></div>
@@ -39,15 +40,17 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
   );
 }
 
-function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'captures' | 'initiatives' }) {
+function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'captures' | 'initiatives' | 'archived' }) {
   const [previews, setPreviews] = useState<TopicPreview[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const heading = section === 'captures' ? 'Captures' : 'Initiatives';
+  const heading = { captures: 'Captures', initiatives: 'Initiatives', archived: 'Archived' }[section];
 
   useEffect(() => {
     const controller = new AbortController();
-    void getLibrary(controller.signal)
-      .then(library => setPreviews(library[section]))
+    const previews = section === 'archived' ? getArchivedTopics(controller.signal) :
+      getLibrary(controller.signal).then(library => library[section]);
+    void previews
+      .then(setPreviews)
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
@@ -59,7 +62,7 @@ function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'ca
       <h1>{heading}</h1>
       {failed && <p className="error" role="alert">Home couldn’t load your {heading}.</p>}
       {!failed && !previews && <p role="status">Loading {heading}…</p>}
-      {previews?.length === 0 && <p className="muted">No {heading} yet.</p>}
+      {previews?.length === 0 && <p className="muted">{section === 'archived' ? 'No Archived Topics.' : `No ${heading} yet.`}</p>}
       {previews && previews.length > 0 && (
         <ul className="previews">
           {previews.map(preview => (
@@ -106,7 +109,10 @@ function TopicScreen({
   const [decidingThinking, setDecidingThinking] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
   const [startingWayfinder, setStartingWayfinder] = useState(false);
-  const busy = startingWayfinder || completingTask !== null || startingTask !== null || approvingSpec || decidingThinking;
+  const [changingArchive, setChangingArchive] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const archived = Boolean(topic?.archivedAt);
+  const busy = changingArchive || startingWayfinder || completingTask !== null || startingTask !== null || approvingSpec || decidingThinking;
 
   useEffect(() => {
     if (savedTopic) return undefined;
@@ -135,7 +141,8 @@ function TopicScreen({
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        setTopic(await getTopic(id, controller.signal));
+        const updated = await getTopic(id, controller.signal);
+        if (!controller.signal.aborted) setTopic(updated);
       } catch {
         // A temporary disconnect leaves the last available Thread in view.
       } finally {
@@ -148,6 +155,18 @@ function TopicScreen({
       clearTimeout(timer);
     };
   }, [id, hasOpenRun, editing, busy]);
+
+  async function changeArchive() {
+    setChangingArchive(true);
+    setArchiveError('');
+    try {
+      finish(await setTopicArchived(id, !archived), archived ? 'Topic restored.' : 'Topic archived.');
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Home couldn’t update this Topic.');
+    } finally {
+      setChangingArchive(false);
+    }
+  }
 
   function finish(updated: Topic, message: string) {
     setTopic(updated);
@@ -241,15 +260,17 @@ function TopicScreen({
       {notice && <p className="notice" role="status">{notice}</p>}
       <div className="topic-heading">
         <h1>{topic?.title ?? 'Capture'}</h1>
-        {topic && <button type="button" disabled={busy} onClick={() => setEditing('rename')}>Rename</button>}
+        {topic && <button type="button" disabled={busy || archived} onClick={() => setEditing('rename')}>Rename</button>}
       </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
+      {archived && <p className="muted">Archived. Restore this Topic to make changes.</p>}
+      {archiveError && <p className="error" role="alert">{archiveError}</p>}
       {draftError && <p className="error" role="alert">{draftError}</p>}
       {launchFailed && <p className="error" role="alert">Home couldn’t confirm the AI run. Try again.</p>}
       {completionFailed && <p className="error" role="alert">Home couldn’t confirm that the task was marked done. Try again.</p>}
       {decisionFailed && <p className="error" role="alert">Home couldn’t save your decision. Try again.</p>}
-      {topic && <ThinkingResults topic={topic} busy={busy} onDecision={decide} />}
+      {topic && <ThinkingResults topic={topic} busy={busy || archived} onDecision={decide} />}
       {topic && (
         <TopicThread
           entries={topic.thread}
@@ -259,7 +280,7 @@ function TopicScreen({
           completingTask={completingTask}
           startingTask={startingTask}
           onRunTask={taskId => setEditing({ taskId })}
-          busy={busy}
+          busy={busy || archived}
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
           onStartInitiative={captureId => setEditing({ captureId })}
@@ -272,16 +293,17 @@ function TopicScreen({
       <div className="actions">
         {topic && (
           <>
-            <button type="button" disabled={busy} onClick={() => setEditing('reflection')}>Add a reflection</button>
-            <button type="button" disabled={busy} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
-            <button type="button" disabled={busy} onClick={() => setEditing('capture')}>Add a related Capture</button>
-            <button type="button" disabled={busy} onClick={() => setEditing('task')}>Add a task</button>
+            <button type="button" disabled={busy || archived} onClick={() => setEditing('reflection')}>Add a reflection</button>
+            <button type="button" disabled={busy || archived} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
+            <button type="button" disabled={busy || archived} onClick={() => setEditing('capture')}>Add a related Capture</button>
+            <button type="button" disabled={busy || archived} onClick={() => setEditing('task')}>Add a task</button>
             {topic.initiative && (
-              <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy} approving={approvingSpec} onApproving={setApprovingSpec}
+              <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy || archived} approving={approvingSpec} onApproving={setApprovingSpec}
                 onDraft={() => startDraft()} draftStarted={topic.thread.some(entry => entry.kind === 'task' && entry.ticketDraft)}
                 onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
             )}
-            <ActiveTopicControl topicId={topic.id} />
+            {!archived && <ActiveTopicControl topicId={topic.id} />}
+            <button type="button" disabled={busy} onClick={changeArchive}>{archived ? 'Restore' : 'Archive'}</button>
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
@@ -328,8 +350,8 @@ export function App() {
     screen = <UsageReviewResultScreen key={usageReview[1]} id={usageReview[1]} navigate={navigate} />;
   } else if (location.path === '/usage-review') {
     screen = <UsageReviewScreen navigate={navigate} />;
-  } else if (location.path === '/library' || location.path === '/library/initiatives') {
-    const section = location.path === '/library' ? 'captures' : 'initiatives';
+  } else if (location.path === '/library' || location.path === '/library/initiatives' || location.path === '/library/archived') {
+    const section = location.path === '/library' ? 'captures' : location.path === '/library/archived' ? 'archived' : 'initiatives';
     screen = <LibraryScreen key={section} navigate={navigate} section={section} />;
   } else {
     screen = <HomeScreen navigate={navigate} />;

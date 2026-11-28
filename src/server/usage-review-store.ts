@@ -22,23 +22,30 @@ export class UsageReviewStore {
 
   activity(since: string, until: string): Pick<UsageActivity, 'captures' | 'revisits' | 'reflections'> {
     const captures = this.database.prepare(`
-      SELECT id, topic_id AS topicId, text, created_at AS createdAt
-      FROM captures ORDER BY created_at DESC, rowid DESC
+      SELECT captures.id, topic_id AS topicId, text, created_at AS createdAt
+      FROM captures JOIN topics ON topics.id = captures.topic_id
+      WHERE topics.archived_at IS NULL ORDER BY captures.created_at DESC, captures.rowid DESC
     `).all() as unknown as UsageActivity['captures'];
     const revisits = this.database.prepare(`
       SELECT topic_id AS topicId, visited_at AS visitedAt
-      FROM topic_revisits WHERE visited_at BETWEEN ? AND ? ORDER BY visited_at DESC, rowid DESC
+      FROM topic_revisits JOIN topics ON topics.id = topic_revisits.topic_id
+      WHERE topics.archived_at IS NULL AND visited_at BETWEEN ? AND ?
+      ORDER BY visited_at DESC, topic_revisits.rowid DESC
     `).all(since, until) as unknown as UsageActivity['revisits'];
     const reflections = this.database.prepare(`
       SELECT topic_id AS topicId, text, created_at AS createdAt
-      FROM topic_thread_entries WHERE kind = 'reflection' AND created_at BETWEEN ? AND ?
-      ORDER BY created_at DESC, rowid DESC
+      FROM topic_thread_entries JOIN topics ON topics.id = topic_thread_entries.topic_id
+      WHERE topics.archived_at IS NULL AND kind = 'reflection' AND created_at BETWEEN ? AND ?
+      ORDER BY created_at DESC, topic_thread_entries.rowid DESC
     `).all(since, until) as unknown as UsageActivity['reflections'];
     return { captures, revisits, reflections };
   }
 
   context(selection: ReviewSelection): ReviewContext | null {
-    const findCapture = this.database.prepare('SELECT id, text, topic_id AS topicId FROM captures WHERE id = ?');
+    const findCapture = this.database.prepare(`
+      SELECT captures.id, text, topic_id AS topicId FROM captures JOIN topics ON topics.id = captures.topic_id
+      WHERE captures.id = ? AND topics.archived_at IS NULL
+    `);
     const captures: ReviewContext['captures'] = [];
     const idsByTopic = new Map<string, string[]>();
     for (const id of selection.captureIds) {
@@ -99,10 +106,15 @@ export class UsageReviewStore {
     if (!row) return null;
     const result = row.result ? JSON.parse(row.result) as ReviewResult : null;
     const taskExists = this.database.prepare('SELECT 1 FROM tasks WHERE request_id = ?');
+    const archivedCapture = this.database.prepare(`
+      SELECT 1 FROM captures JOIN topics ON topics.id = captures.topic_id
+      WHERE captures.id = ? AND topics.archived_at IS NOT NULL
+    `);
     return {
       id, status: row.status, result,
       session: row.hostId && row.agentId ? sessionLinks(row.hostId, row.agentId) : null,
       createdTaskIds: result?.tasks.filter(task => taskExists.get(task.id)).map(task => task.id) ?? [],
+      archivedTaskIds: result?.tasks.filter(task => archivedCapture.get(task.captureId)).map(task => task.id) ?? [],
     };
   }
 

@@ -168,7 +168,7 @@ export function registerWayfinder(
     const captureUrl = '/topics/' + run.topicId + '#capture-' + run.sourceCaptureId;
     const map = run.map && trackerMap(run.checkout, run.map.path);
     if (!map || map.identity !== run.map?.identity) {
-      return reply.code(404).send({ message: 'The Wayfinder map is unavailable.', captureUrl, canRelink: true });
+      return reply.code(404).send({ message: 'The Wayfinder map is unavailable.', captureUrl, canRelink: !store.isTopicArchived(run.topicId) });
     }
     const { child, spec } = request.query;
     const linkedSpec = child === undefined ? trackerSpec(run.checkout, map.path) : null;
@@ -183,6 +183,7 @@ export function registerWayfinder(
   app.post<{ Params: { id: string }; Body: { path?: unknown } }>('/api/wayfinder/:id/relink', (request, reply) => {
     const run = runs.run(request.params.id);
     if (!run) return reply.code(404).send({ message: 'Wayfinder exploration not found.' });
+    if (store.isTopicArchived(run.topicId)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
     const existing = run.map && trackerMap(run.checkout, run.map.path);
     if (run.status === 'no-map' || (existing && existing.identity === run.map?.identity)) {
       return reply.code(409).send({ message: 'This exploration does not need a replacement map.' });

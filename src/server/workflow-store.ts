@@ -76,6 +76,11 @@ export class WorkflowStore {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS tasks_by_topic ON tasks(topic_id, created_at);
     `);
+    immediateTransaction(this.database, () => {
+      if (!this.database.prepare("PRAGMA table_info('topics')").all().some(column => column.name === 'archived_at')) {
+        this.database.exec('ALTER TABLE topics ADD COLUMN archived_at TEXT');
+      }
+    });
     this.ai = new AiStore(this.database, draftBrowser);
     this.wayfinder = new WayfinderStore(this.database);
     this.thinking = new ThinkingStore(this.database, this.ai);
@@ -181,10 +186,12 @@ export class WorkflowStore {
 
   addUsageReviewTasks(tasks: { topicId: string; text: string; requestId: string }[], createdAt: string) {
     return immediateTransaction(this.database, () => {
+      if (tasks.some(({ topicId }) => this.isTopicArchived(topicId))) return false;
       for (const { topicId, text, requestId } of tasks) {
         const saved = this.writeTask(topicId, text, 'user', requestId, createdAt);
         if (!saved || saved.status === 'conflict') throw new Error('Could not create usage review task.');
       }
+      return true;
     });
   }
 
@@ -226,7 +233,7 @@ export class WorkflowStore {
 
   getTopic(id: string): Topic | null {
     const topic = this.database.prepare(`
-      SELECT id, title, (
+      SELECT id, title, archived_at AS archivedAt, (
         SELECT MAX(visited_at) FROM topic_revisits WHERE topic_id = topics.id
       ) AS lastRevisitedAt
       FROM topics WHERE id = ?
@@ -269,11 +276,36 @@ export class WorkflowStore {
     return { ...topic, captures, thread, initiative: this.initiatives.get(id), ...(thinking.length ? { thinking } : {}), ...(wayfinder.length ? { wayfinder } : {}) };
   }
 
+  isTopicArchived(id: string): boolean {
+    return typeof this.database.prepare('SELECT archived_at FROM topics WHERE id = ?').get(id)?.archived_at === 'string';
+  }
+
+  setTopicArchived(id: string, archivedAt: string | null): Topic | null {
+    return immediateTransaction(this.database, () => {
+      this.database.prepare('UPDATE topics SET archived_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(archived_at, ?) END WHERE id = ?')
+        .run(archivedAt, archivedAt, id);
+      if (archivedAt !== null) this.focus.clearTopic(id);
+      return this.getTopic(id);
+    });
+  }
+
+  getArchivedTopics(): CapturePreview[] {
+    return this.database.prepare(`
+      SELECT topics.id AS topicId, topics.title, COALESCE(captures.text, initiatives.summary, '') AS preview,
+        COALESCE(captures.created_at, initiatives.created_at, topics.archived_at) AS createdAt
+      FROM topics
+      LEFT JOIN captures ON captures.topic_id = topics.id AND captures.is_original = 1
+      LEFT JOIN initiatives ON initiatives.topic_id = topics.id
+      WHERE topics.archived_at IS NOT NULL
+      ORDER BY topics.archived_at DESC, topics.rowid DESC
+    `).all() as unknown as CapturePreview[];
+  }
+
   getLibrary(): Library {
     const captures = this.database.prepare(`
       SELECT topic_id AS topicId, topics.title, captures.text AS preview, created_at AS createdAt
       FROM captures JOIN topics ON topics.id = captures.topic_id
-      WHERE is_original = 1 ORDER BY created_at DESC, captures.rowid DESC
+      WHERE is_original = 1 AND topics.archived_at IS NULL ORDER BY created_at DESC, captures.rowid DESC
     `).all() as unknown as CapturePreview[];
     return { captures, initiatives: this.initiatives.previews() };
   }

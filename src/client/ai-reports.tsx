@@ -74,7 +74,7 @@ export function ReportScreen({ id, fromTopic, navigate }: {
   fromTopic: boolean;
   navigate: (path: string) => void;
 }) {
-  const [report, setReport] = useState<AiReport | null>(null);
+  const [report, setReport] = useState<(AiReport & { topicArchived: boolean }) | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reviewFailed, setReviewFailed] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -121,7 +121,7 @@ export function ReportScreen({ id, fromTopic, navigate }: {
       {reviewFailed && <p role="alert" className="error">Home couldn’t mark the report reviewed. Try again.</p>}
       <div className="actions">
         {report && !report.reviewedAt && (
-          <button className="primary" type="button" disabled={reviewing} onClick={markReviewed}>
+          <button className="primary" type="button" disabled={reviewing || report.topicArchived} onClick={markReviewed}>
             {reviewing ? 'Marking reviewed…' : 'Mark as reviewed'}
           </button>
         )}

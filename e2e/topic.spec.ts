@@ -80,3 +80,34 @@ test('gets a resume summary before the timeline and can leave after reading', as
   await expect(summary).toContainText('No new entries since your last visit.');
   await expect(regions.nth(1).getByRole('listitem')).toHaveCount(2);
 });
+
+test('discovers an Archived Topic and reads its Thread before restoring it', async ({ page }) => {
+  const wording = 'Check the gate after rain.';
+  await page.goto('/capture');
+  await page.getByRole('textbox', { name: 'Your thought' }).fill(wording);
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+  await expect(page).toHaveURL(/\/topics\//);
+  const topicUrl = page.url();
+  await page.getByRole('button', { name: 'Make Active' }).click();
+  await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Captures' }).click();
+  await expect(page.getByText('No Captures yet.')).toBeVisible();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Archived' }).click();
+  await page.getByRole('link', { name: wording }).click();
+  await expect(page).toHaveURL(topicUrl);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Thread' })).toContainText(wording);
+  await expect(page.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Think it through with AI' })).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByRole('button', { name: 'Rename' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Make Active' })).toBeEnabled();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Captures' }).click();
+  await expect(page.getByRole('link', { name: wording })).toBeVisible();
+});
