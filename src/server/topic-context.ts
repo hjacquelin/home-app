@@ -9,3 +9,14 @@ export function topicContext(topic: Topic) {
       : { id: entry.id, kind: entry.kind, text: entry.text }),
   };
 }
+
+export function resolveIncludedTopics(ids: string[], getTopic: (id: string) => Topic | null) {
+  const topics = ids.map(getTopic);
+  if (!topics.every(topic => topic !== null)) {
+    return { status: 404, message: 'An included Topic was not found.' } as const;
+  }
+  if (topics.some(topic => topic.archivedAt !== null)) {
+    return { status: 409, message: 'Restore the included Topics before using them as AI context.' } as const;
+  }
+  return { topics };
+}

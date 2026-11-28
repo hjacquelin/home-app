@@ -303,6 +303,19 @@ export class WorkflowStore {
     });
   }
 
+  private readonly topicWork = new Map<string, number>();
+
+  async duringTopicWork<T>(id: string, work: () => Promise<T>): Promise<T> {
+    this.topicWork.set(id, (this.topicWork.get(id) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const remaining = this.topicWork.get(id)! - 1;
+      if (remaining) this.topicWork.set(id, remaining);
+      else this.topicWork.delete(id);
+    }
+  }
+
   private topicDeletionBlocker(id: string): string | null {
     const unfinished = this.database.prepare(`
       SELECT 1 FROM ai_runs WHERE topic_id = ? AND status NOT IN ('completed', 'unfinished')
@@ -312,7 +325,7 @@ export class WorkflowStore {
       SELECT 1 FROM wayfinder_runs WHERE topic_id = ? AND status NOT IN ('completed', 'no-map')
       LIMIT 1
     `).get(id, id, id);
-    return unfinished ? 'Wait for work on this Topic to finish before deleting it.' : null;
+    return (unfinished || this.topicWork.has(id)) ? 'Wait for work on this Topic to finish before deleting it.' : null;
   }
 
   deleteTopic(id: string) {

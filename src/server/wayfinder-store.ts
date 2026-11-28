@@ -1,3 +1,4 @@
+import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -55,6 +56,11 @@ export class WayfinderStore {
         PRIMARY KEY (run_id, turn_id)
       ) STRICT;
     `);
+    immediateTransaction(db, () => {
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('wayfinder_runs') WHERE name = 'workspace_established'").get()) {
+        db.exec('ALTER TABLE wayfinder_runs ADD COLUMN workspace_established INTEGER NOT NULL DEFAULT 0');
+      }
+    });
   }
 
   deleteTopicRuns(topicId: string): void {
@@ -126,6 +132,10 @@ export class WayfinderStore {
       context: saved.context, workspaceId: saved.workspace.workspaceId, purpose: 'wayfinder',
       resultPath: saved.resultPath, agentId: saved.agentId, hostId, model: saved.model!,
     };
+  }
+
+  establishWorkspace(id: string) {
+    this.db.prepare('UPDATE wayfinder_runs SET workspace_established = 1 WHERE id = ?').run(id);
   }
 
   confirm(id: string) {

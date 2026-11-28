@@ -121,7 +121,16 @@ export class AiStore {
       if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'draft_workspace_id'").get()) {
         database.exec('ALTER TABLE ai_runs ADD COLUMN draft_workspace_id TEXT');
       }
+      if (!database.prepare("SELECT 1 FROM pragma_table_info('ai_runs') WHERE name = 'draft_workspace_established'").get()) {
+        database.exec('ALTER TABLE ai_runs ADD COLUMN draft_workspace_established INTEGER NOT NULL DEFAULT 0');
+      }
     });
+  }
+
+  establishDraftWorkspace(run: LaunchIntent): void {
+    this.database.prepare(`
+      UPDATE ai_runs SET draft_workspace_established = 1 WHERE id = ? AND host_id = ? AND draft_workspace_id = ?
+    `).run(run.id, run.hostId, run.workspaceId);
   }
 
   deleteTopicRuns(topicId: string): void {

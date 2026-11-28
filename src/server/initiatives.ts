@@ -1,3 +1,4 @@
+import { topicWriteGuard } from './topic-write-guard.ts';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -30,7 +31,7 @@ function specReference(input: unknown): string | null {
 
 export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, now: () => Date, repoPath: (topicId: string) => string) {
   app.post<{ Params: TopicParams & { captureId: string }; Body: StartInitiativeBody }>(
-    '/api/topics/:topicId/captures/:captureId/initiative', (request, reply) => {
+    '/api/topics/:topicId/captures/:captureId/initiative', topicWriteGuard(store), (request, reply) => {
       const { topicId, captureId } = request.params;
       const title = captureText(request.body?.title)?.trim();
       const summary = captureText(request.body?.summary)?.trim();
@@ -46,7 +47,7 @@ export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, 
     },
   );
 
-  app.post<{ Params: TopicParams; Body: { reference?: unknown } }>('/api/topics/:topicId/spec', (request, reply) => {
+  app.post<{ Params: TopicParams; Body: { reference?: unknown } }>('/api/topics/:topicId/spec', topicWriteGuard(store), (request, reply) => {
     const reference = specReference(request.body?.reference);
     if (!reference) return reply.code(400).send({ message: referenceError });
     const result = store.linkInitiativeSpec(request.params.topicId, reference, now().toISOString());
@@ -55,7 +56,7 @@ export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, 
     return result.topic;
   });
 
-  app.post<{ Params: TopicParams }>('/api/topics/:topicId/spec/approve', (request, reply) => {
+  app.post<{ Params: TopicParams }>('/api/topics/:topicId/spec/approve', topicWriteGuard(store), (request, reply) => {
     const result = store.approveInitiativeSpec(request.params.topicId, now().toISOString());
     if (result.status === 'missing') return reply.code(404).send({ message: 'Initiative not found.' });
     if (result.status === 'conflict') return reply.code(409).send({ message: 'Link a Spec before approving it.' });

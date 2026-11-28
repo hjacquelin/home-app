@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { WorkspaceAddress } from './paseo-adapter.ts';
+import type { LaunchIntent, WorkspaceAddress } from './paseo-adapter.ts';
 import { expect, test } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
@@ -183,11 +183,18 @@ test('only one of restoring and deleting an Archived Topic can succeed', async (
   }
 });
 
-test('retries a dedicated Wayfinder workspace after restart and a lost archival response', async () => {
+test('waits for Wayfinder dispatch and retries dedicated workspace archival after restart', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'home-workspace-cleanup-'));
+  const launchResponse = Promise.withResolvers<void>();
   const paseo = new class extends FakePaseo {
     connected = true;
     attempts: WorkspaceAddress[] = [];
+
+    override async launch(intent: LaunchIntent): ReturnType<FakePaseo["launch"]> {
+      await super.launch(intent);
+      await launchResponse.promise;
+      throw new Error('Launch response lost after the result arrived');
+    }
 
     override async hostId() {
       if (!this.connected) throw new Error('Paseo is offline');
@@ -212,19 +219,22 @@ test('retries a dedicated Wayfinder workspace after restart and a lost archival 
       text: 'Explore the replacement gate', requestId: randomUUID(),
     } })).json();
     const url = '/api/topics/' + topic.id;
-    const started = await app.inject({
+    const started = Promise.resolve(app.inject({
       method: 'POST', url: url + '/captures/' + topic.captures[0].id + '/wayfinder',
       payload: { requestId: randomUUID() },
-    });
-    expect(started.statusCode).toBe(202);
+    }));
+    await expect.poll(() => paseo.launches.length).toBe(1);
     const { id, hostId, agentId, workspaceId } = paseo.launches[0];
     paseo.emit(agentId, {
       status: 'turn-ended', agentId, turnId: 'done', outcome: 'completed',
       finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'no_map' }),
     });
 
-    paseo.connected = false;
     await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(409);
+    launchResponse.resolve();
+    expect((await started).statusCode).toBe(202);
+    paseo.connected = false;
     expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
     expect((await app.inject(url)).statusCode).toBe(404);
     expect(await pending()).toEqual({ pending: 1 });
@@ -241,7 +251,8 @@ test('retries a dedicated Wayfinder workspace after restart and a lost archival 
     expect(paseo.archivedWorkspaces).toEqual([workspaceId]);
     expect((await app.inject(url)).statusCode).toBe(404);
   } finally {
+    launchResponse.resolve();
     await app.close();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 10_000);

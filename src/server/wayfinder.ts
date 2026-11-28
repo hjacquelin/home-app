@@ -1,3 +1,4 @@
+import { rejectArchivedTopic, topicWriteGuard } from './topic-write-guard.ts';
 import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
 import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
@@ -75,7 +76,7 @@ export function registerWayfinder(
       return;
     }
 
-    const work = (async () => {
+    const work = store.duringTopicWork(run.topicId, async () => {
       try {
         const host = await paseo.hostId();
         if (run.hostId && run.hostId !== host) throw new Error('The exploration belongs to another Paseo host.');
@@ -84,8 +85,11 @@ export function registerWayfinder(
         if (!run.confirmed && run.workspace.topicId === run.topicId && provisionWorkspace) {
           store.ai.bindWorkspace(run.topicId, host);
           await provisionWorkspace(run.workspace);
-        } else if (!run.confirmed && await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
-          throw new Error('Paseo returned a different workspace.');
+        } else if (!run.confirmed) {
+          if (await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
+            throw new Error('Paseo returned a different workspace.');
+          }
+          runs.establishWorkspace(run.id);
         }
         if (stopping) return;
         if (!observers.has(run.id)) {
@@ -123,7 +127,7 @@ export function registerWayfinder(
         runs.status(run.id, 'launch-uncertain');
         app.log.warn({ err: error, runId: run.id }, 'Home could not reconnect to Wayfinder');
       }
-    })().finally(() => inFlight.delete(run.id));
+    }).finally(() => inFlight.delete(run.id));
     inFlight.set(run.id, work);
     return work;
   }
@@ -139,7 +143,7 @@ export function registerWayfinder(
   }
 
   app.post<{ Params: { topicId: string; captureId: string }; Body: { requestId?: unknown } }>(
-    '/api/topics/:topicId/captures/:captureId/wayfinder', async (request, reply) => {
+    '/api/topics/:topicId/captures/:captureId/wayfinder', topicWriteGuard(store), async (request, reply) => {
       const { topicId, captureId } = request.params;
       const topic = store.getTopic(topicId);
       const capture = topic?.captures.find(candidate => candidate.id === captureId);
@@ -183,7 +187,8 @@ export function registerWayfinder(
   app.post<{ Params: { id: string }; Body: { path?: unknown } }>('/api/wayfinder/:id/relink', (request, reply) => {
     const run = runs.run(request.params.id);
     if (!run) return reply.code(404).send({ message: 'Wayfinder exploration not found.' });
-    if (store.isTopicArchived(run.topicId)) return reply.code(409).send({ message: 'Restore this Topic before making changes.' });
+    const archived = rejectArchivedTopic(store, run.topicId, reply);
+    if (archived) return archived;
     const existing = run.map && trackerMap(run.checkout, run.map.path);
     if (run.status === 'no-map' || (existing && existing.identity === run.map?.identity)) {
       return reply.code(409).send({ message: 'This exploration does not need a replacement map.' });

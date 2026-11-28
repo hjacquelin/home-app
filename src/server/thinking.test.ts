@@ -147,3 +147,29 @@ test('AI can suggest completion only for open user tasks in the current Topic an
     await app.close();
   }
 });
+
+test('recovers a Thinking result that finished while Home was offline and the Topic was archived', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-thinking-recovery-'));
+  const databasePath = join(directory, 'home.sqlite');
+  const paseo = new FakePaseo();
+  const options = { databasePath, ai: { paseo, repository: process.cwd() } };
+  let app = createApp(options);
+  try {
+    const topic = await save(app, 'Fix the gate before winter.');
+    const url = '/api/topics/' + topic.id;
+    expect((await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } })).statusCode).toBe(202);
+    await app.inject({ method: 'POST', url: url + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(409);
+    await app.close();
+
+    const plan = { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' };
+    result(paseo, plan);
+    app = createApp(options);
+    await expect.poll(async () => (await app.inject(url)).json<Topic>().thinking?.[0].result).toEqual(plan);
+    expect(paseo.launches).toHaveLength(1);
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true });
+  }
+});
