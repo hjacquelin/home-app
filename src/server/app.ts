@@ -48,6 +48,19 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     }
   });
 
+  app.addHook('preHandler', (request, reply, done) => {
+    const route = request.routeOptions.url;
+    if (route?.startsWith('/api/topics/:topicId') && request.method !== 'GET' &&
+        !['/api/topics/:topicId/archive', '/api/topics/:topicId/restore', '/api/topics/:topicId/revisit'].includes(route)) {
+      const { topicId } = request.params as TopicParams;
+      if (store.isTopicArchived(topicId)) {
+        reply.code(409).send({ message: 'Restore this Topic before making changes.' });
+        return;
+      }
+    }
+    done();
+  });
+
   function saveCapture(body: CaptureBody | undefined, reply: FastifyReply, topicId?: string) {
     const text = captureText(body?.text);
     const requestId = body?.requestId;
@@ -73,6 +86,15 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
     saveCapture(request.body, reply, request.params.topicId));
 
   app.get('/api/library', () => store.getLibrary());
+  app.get('/api/library/archived', () => store.getArchivedTopics());
+
+  app.post<{ Params: TopicParams }>('/api/topics/:topicId/archive', (request, reply) =>
+    store.setTopicArchived(request.params.topicId, now().toISOString()) ??
+      reply.code(404).send({ message: 'Topic not found.' }));
+
+  app.post<{ Params: TopicParams }>('/api/topics/:topicId/restore', (request, reply) =>
+    store.setTopicArchived(request.params.topicId, null) ??
+      reply.code(404).send({ message: 'Topic not found.' }));
 
   app.get<{ Params: { topicId: string } }>('/api/topics/:topicId', (request, reply) => {
     return store.getTopic(request.params.topicId) ??
@@ -153,7 +175,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
 
   if (assetsPath) {
     app.register(fastifyStatic, { root: assetsPath, index: false });
-    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child', '/wayfinder/:id/spec', '/usage-review', '/usage-review/:id']) {
+    for (const url of ['/', '/home', '/capture', '/library', '/library/initiatives', '/library/archived', '/topics/:topicId', '/reports/:reportId', '/reports/:reportId/from-topic', '/wayfinder/:id', '/wayfinder/:id/child/:child', '/wayfinder/:id/spec', '/usage-review', '/usage-review/:id']) {
       app.get(url, (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

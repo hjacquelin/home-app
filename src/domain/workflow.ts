@@ -54,6 +54,7 @@ export type ThreadEntry = ThreadNote | Task | InitiativeEvent | AiReport | Appro
 export interface Topic {
   id: string;
   title: string | null;
+  archivedAt: string | null;
   lastRevisitedAt: string | null;
   captures: Capture[];
   thread: ThreadEntry[];

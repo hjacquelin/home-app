@@ -2,7 +2,7 @@ import type { ReviewPreview, ReviewSelection, UsageActivity, UsageReview } from 
 import type { AiReport } from '../domain/ai.ts';
 import type { Focus } from '../domain/focus.ts';
 import type { ReminderSettings } from '../domain/reminders.ts';
-import type { Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
+import type { CapturePreview, Library, TaskOwner, Topic, TopicNoteKind } from '../domain/workflow.ts';
 
 async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
@@ -14,6 +14,12 @@ async function readJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const getLibrary = (signal: AbortSignal) => readJson<Library>('/api/library', { signal });
+
+export const getArchivedTopics = (signal: AbortSignal) =>
+  readJson<CapturePreview[]>('/api/library/archived', { signal });
+
+export const setTopicArchived = (id: string, archived: boolean) =>
+  readJson<Topic>('/api/topics/' + encodeURIComponent(id) + (archived ? '/archive' : '/restore'), { method: 'POST' });
 
 export const getTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id), { signal });
@@ -50,7 +56,7 @@ export const getPendingReports = (signal: AbortSignal) =>
   readJson<AiReport[]>('/api/reports/pending', { signal });
 
 export const getReport = (id: string, signal: AbortSignal) =>
-  readJson<AiReport>('/api/reports/' + encodeURIComponent(id), { signal });
+  readJson<AiReport & { topicArchived: boolean }>('/api/reports/' + encodeURIComponent(id), { signal });
 
 export async function reviewReport(id: string): Promise<void> {
   const response = await fetch('/api/reports/' + encodeURIComponent(id) + '/review', { method: 'POST' });

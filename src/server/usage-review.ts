@@ -150,7 +150,9 @@ export function registerUsageReview(
       const requests = tasks.map(({ captureId, text, id }) => ({
         topicId: store.topicForCapture(captureId)!, text, requestId: id,
       }));
-      workflow.addUsageReviewTasks(requests, now().toISOString());
+      if (!workflow.addUsageReviewTasks(requests, now().toISOString())) {
+        return reply.code(409).send({ message: 'Restore the Topics before adding their follow-up tasks.' });
+      }
       return store.review(review.id);
     },
   );

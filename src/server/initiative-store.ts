@@ -108,6 +108,7 @@ export class InitiativeStore {
     return this.database.prepare(`
       SELECT topic_id AS topicId, title, summary AS preview, created_at AS createdAt
       FROM initiatives JOIN topics ON topics.id = initiatives.topic_id
+      WHERE topics.archived_at IS NULL
       ORDER BY created_at DESC, initiatives.rowid DESC
     `).all() as unknown as CapturePreview[];
   }

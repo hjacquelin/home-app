@@ -50,6 +50,7 @@ export interface UsageReview {
   session: AiSession | null;
   result: ReviewResult | null;
   createdTaskIds: string[];
+  archivedTaskIds: string[];
 }
 
 export function reviewResult(message: string | null, runId: string, captureIds: ReadonlySet<string>): Omit<ReviewResult, 'tasks'> & {
