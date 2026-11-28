@@ -103,7 +103,7 @@ it('keeps ambiguous or invalid results open and saves a valid successful report 
     await app.close();
   }
 });
-it('snapshots only explicitly included Topic context', async () => {
+it('completes a run with its selected context after the included Topic is archived', async () => {
   const paseo = new FakePaseo();
   const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: 'C:/Home' } });
   try {
@@ -118,6 +118,19 @@ it('snapshots only explicitly included Topic context', async () => {
     expect(paseo.launches).toHaveLength(1);
     expect(paseo.launches[0].context).toContain('Include the hinge dimensions');
     expect(paseo.launches[0].context).not.toContain('Private unrelated note');
+
+    const contextUrl = '/api/topics/' + included;
+    expect((await app.inject({ method: 'POST', url: contextUrl + '/archive' })).statusCode).toBe(200);
+    const { id: runId, agentId } = paseo.launches[0];
+    paseo.emit(agentId, {
+      status: 'turn-ended', agentId, turnId: 'after-archive', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, runId, kind: 'report', reportMarkdown: 'Use a 75 mm hinge.' }),
+    });
+    const reports = (await app.inject('/api/reports/pending')).json();
+    expect(reports).toMatchObject([{ text: 'Use a 75 mm hinge.' }]);
+    expect((await app.inject('/api/reports/' + reports[0].id)).json()).toMatchObject({
+      text: 'Use a 75 mm hinge.',
+    });
   } finally {
     await app.close();
   }
