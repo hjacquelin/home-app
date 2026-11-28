@@ -116,7 +116,7 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
               )}
               {(entry.kind === 'initiative-started' || entry.kind === 'initiative-linked' || entry.kind === 'spec-linked') && (
                 <div className="actions">
-                  {entry.kind === 'initiative-started' && (
+                  {entry.kind === 'initiative-started' && entry.sourceTopicId && entry.sourceCaptureId && (
                     <PageLink className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`} navigate={navigate}>Source Capture</PageLink>
                   )}
                   {entry.kind === 'initiative-linked' && (

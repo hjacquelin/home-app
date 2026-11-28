@@ -51,6 +51,7 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   app.addHook('preHandler', (request, reply, done) => {
     const route = request.routeOptions.url;
     if (route?.startsWith('/api/topics/:topicId') && request.method !== 'GET' &&
+        !(route === '/api/topics/:topicId' && request.method === 'DELETE') &&
         !['/api/topics/:topicId/archive', '/api/topics/:topicId/restore', '/api/topics/:topicId/revisit'].includes(route)) {
       const { topicId } = request.params as TopicParams;
       if (store.isTopicArchived(topicId)) {
@@ -95,6 +96,13 @@ export function createApp({ databasePath, now = () => new Date(), assetsPath, lo
   app.post<{ Params: TopicParams }>('/api/topics/:topicId/restore', (request, reply) =>
     store.setTopicArchived(request.params.topicId, null) ??
       reply.code(404).send({ message: 'Topic not found.' }));
+
+  app.delete<{ Params: TopicParams }>('/api/topics/:topicId', (request, reply) => {
+    const result = store.deleteTopic(request.params.topicId);
+    if (result === 'missing') return reply.code(404).send({ message: 'Topic not found.' });
+    if (result !== 'deleted') return reply.code(409).send({ message: result });
+    return reply.code(204).send();
+  });
 
   app.get<{ Params: { topicId: string } }>('/api/topics/:topicId', (request, reply) => {
     return store.getTopic(request.params.topicId) ??

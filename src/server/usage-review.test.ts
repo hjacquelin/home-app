@@ -102,6 +102,14 @@ test('only selected follow-up tasks from a completed review are created in their
     }
     expect(await tasksFor(topic.id)).toMatchObject([{ text: suggested[0].text, owner: 'user', status: 'open' }]);
     expect(await tasksFor(other.id)).toEqual([]);
+
+    const otherUrl = '/api/topics/' + other.id;
+    await app.inject({ method: 'POST', url: otherUrl + '/archive' });
+    expect((await app.inject({ method: 'DELETE', url: otherUrl })).statusCode).toBe(204);
+    expect((await app.inject(runUrl)).json().result).toMatchObject({
+      themes: 'Small repairs', friction: 'Measurements may be hard to find.', tasks: [suggested[0]],
+    });
+    expect((await post(app, runUrl + '/tasks', { taskIds: [result.tasks[1].id] })).statusCode).toBe(400);
   } finally {
     await app.close();
   }

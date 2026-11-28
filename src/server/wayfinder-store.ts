@@ -57,6 +57,13 @@ export class WayfinderStore {
     `);
   }
 
+  deleteTopicRuns(topicId: string): void {
+    this.db.prepare(`
+      DELETE FROM wayfinder_successful_turns WHERE run_id IN (SELECT id FROM wayfinder_runs WHERE topic_id = ?)
+    `).run(topicId);
+    this.db.prepare('DELETE FROM wayfinder_runs WHERE topic_id = ?').run(topicId);
+  }
+
   begin(id: string, topicId: string, capture: Capture, checkout: TrackerCheckout, directory?: string, model?: string, workspace?: WorkspaceIntent) {
     const intent = {
       context: JSON.stringify({ capture }),

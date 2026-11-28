@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActiveTopicControl } from './active-topic-control.tsx';
-import { completeTask, decideThinking, getArchivedTopics, getLibrary, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
+import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 import { CaptureForm } from './capture-form.tsx';
 import { HomeFocus } from './home-focus.tsx';
@@ -168,6 +168,20 @@ function TopicScreen({
     }
   }
 
+  async function removeTopic() {
+    if (!window.confirm('Permanently delete this Topic, its Thread, and its reports? This cannot be undone.')) return;
+    setChangingArchive(true);
+    setArchiveError('');
+    try {
+      await deleteTopic(id);
+      navigate('/library/archived');
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Home couldn’t delete this Topic.');
+    } finally {
+      setChangingArchive(false);
+    }
+  }
+
   function finish(updated: Topic, message: string) {
     setTopic(updated);
     setNotice(message);
@@ -265,6 +279,7 @@ function TopicScreen({
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
       {archived && <p className="muted">Archived. Restore this Topic to make changes.</p>}
+      {archived && topic?.deletionBlocker && <p className="muted">{topic.deletionBlocker}</p>}
       {archiveError && <p className="error" role="alert">{archiveError}</p>}
       {draftError && <p className="error" role="alert">{draftError}</p>}
       {launchFailed && <p className="error" role="alert">Home couldn’t confirm the AI run. Try again.</p>}
@@ -304,6 +319,7 @@ function TopicScreen({
             )}
             {!archived && <ActiveTopicControl topicId={topic.id} />}
             <button type="button" disabled={busy} onClick={changeArchive}>{archived ? 'Restore' : 'Archive'}</button>
+            {archived && <button type="button" disabled={busy || Boolean(topic.deletionBlocker)} onClick={removeTopic}>Delete permanently</button>}
           </>
         )}
         <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>

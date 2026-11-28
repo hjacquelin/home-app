@@ -111,3 +111,38 @@ test('discovers an Archived Topic and reads its Thread before restoring it', asy
   await page.getByRole('link', { name: 'Captures' }).click();
   await expect(page.getByRole('link', { name: wording })).toBeVisible();
 });
+
+
+test('requires confirmation to permanently delete an Archived Topic', async ({ page }) => {
+  const wording = 'Measure the old gate.';
+  await page.goto('/capture');
+  await page.getByRole('textbox', { name: 'Your thought' }).fill(wording);
+  await page.getByRole('button', { name: 'Save Capture' }).click();
+  await expect(page).toHaveURL(/\/topics\//);
+  const topicUrl = page.url();
+  const remove = page.getByRole('button', { name: 'Delete permanently' });
+  await expect(remove).toHaveCount(0);
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+
+  const dismissed = page.waitForEvent('dialog').then(async dialog => {
+    const message = dialog.message();
+    await dialog.dismiss();
+    return message;
+  });
+  await remove.click({ timeout: 4000 });
+  expect(await dismissed).toMatch(/Topic.*Thread.*reports/i);
+  await expect(page.getByRole('region', { name: 'Thread' })).toContainText(wording);
+
+  const confirmed = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await remove.click();
+  await confirmed;
+  await expect(page).toHaveURL(/\/library\/archived$/);
+  await expect(page.getByText('No Archived Topics.')).toBeVisible();
+  await expect(page.getByRole('link', { name: wording })).toHaveCount(0);
+  await page.goto('/library');
+  await expect(page.getByText('No Captures yet.')).toBeVisible();
+
+  await page.goto(topicUrl);
+  await expect(page.getByRole('alert')).toContainText('Home couldn’t load this Topic.');
+  await expect(page.getByText(wording)).toHaveCount(0);
+});

@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CapturePreview, Initiative, InitiativeEvent } from '../domain/workflow.ts';
 
+import { immediateTransaction } from './sqlite-transaction.ts';
+
 interface InitiativeRow {
   id: string;
   title: string;
   summary: string;
   createdAt: string;
-  sourceTopicId: string;
-  sourceCaptureId: string;
+  sourceTopicId: string | null;
+  sourceCaptureId: string | null;
   specReference: string | null;
   specLinkedAt: string | null;
   specLinkedAtCreation: number;
@@ -20,7 +22,7 @@ const selectInitiative = `
     captures.topic_id AS sourceTopicId, captures.id AS sourceCaptureId, spec_reference AS specReference,
     spec_linked_at AS specLinkedAt, spec_linked_at_creation AS specLinkedAtCreation, spec_approved_at AS specApprovedAt
   FROM initiatives JOIN topics ON topics.id = initiatives.topic_id
-  JOIN captures ON captures.id = initiatives.source_capture_id
+  LEFT JOIN captures ON captures.id = initiatives.source_capture_id
 `;
 
 export class InitiativeStore {
@@ -28,10 +30,10 @@ export class InitiativeStore {
 
   constructor(database: DatabaseSync) {
     this.database = database;
-    database.exec(`
-      CREATE TABLE IF NOT EXISTS initiatives (
+    const createTable = `
+      CREATE TABLE initiatives (
         topic_id TEXT PRIMARY KEY REFERENCES topics(id),
-        source_capture_id TEXT NOT NULL UNIQUE REFERENCES captures(id),
+        source_capture_id TEXT UNIQUE REFERENCES captures(id) ON DELETE SET NULL,
         summary TEXT NOT NULL,
         created_at TEXT NOT NULL,
         spec_reference TEXT,
@@ -41,7 +43,17 @@ export class InitiativeStore {
         CHECK ((spec_reference IS NULL) = (spec_linked_at IS NULL)),
         CHECK (spec_approved_at IS NULL OR spec_reference IS NOT NULL)
       ) STRICT;
-    `);
+    `;
+    immediateTransaction(database, () => {
+      const source = database.prepare("SELECT [notnull] FROM pragma_table_info('initiatives') WHERE name = 'source_capture_id'").get();
+      if (!source) database.exec(createTable);
+      else if (source.notnull) database.exec(`
+        ALTER TABLE initiatives RENAME TO initiatives_before_topic_deletion;
+        ${createTable}
+        INSERT INTO initiatives SELECT * FROM initiatives_before_topic_deletion ORDER BY rowid;
+        DROP TABLE initiatives_before_topic_deletion;
+      `);
+    });
   }
 
   start(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, now: string) {

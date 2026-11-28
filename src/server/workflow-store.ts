@@ -184,11 +184,16 @@ export class WorkflowStore {
     return immediateTransaction(this.database, () => this.writeTask(topicId, text, owner, requestId, createdAt));
   }
 
-  addUsageReviewTasks(tasks: { topicId: string; text: string; requestId: string }[], createdAt: string) {
+  addUsageReviewTasks(tasks: { captureId: string; text: string; requestId: string }[], createdAt: string) {
     return immediateTransaction(this.database, () => {
-      if (tasks.some(({ topicId }) => this.isTopicArchived(topicId))) return false;
-      for (const { topicId, text, requestId } of tasks) {
-        const saved = this.writeTask(topicId, text, 'user', requestId, createdAt);
+      const findTopic = this.database.prepare(`
+        SELECT topics.id FROM captures JOIN topics ON topics.id = captures.topic_id
+        WHERE captures.id = ? AND topics.archived_at IS NULL
+      `);
+      const resolved = tasks.map(task => ({ ...task, topicId: findTopic.get(task.captureId)?.id }));
+      if (resolved.some(({ topicId }) => !topicId)) return false;
+      for (const { topicId, text, requestId } of resolved) {
+        const saved = this.writeTask(String(topicId), text, 'user', requestId, createdAt);
         if (!saved || saved.status === 'conflict') throw new Error('Could not create usage review task.');
       }
       return true;
@@ -273,7 +278,13 @@ export class WorkflowStore {
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     const thinking = this.thinking.sessions(id);
     const wayfinder = this.wayfinder.sessions(id);
-    return { ...topic, captures, thread, initiative: this.initiatives.get(id), ...(thinking.length ? { thinking } : {}), ...(wayfinder.length ? { wayfinder } : {}) };
+    const deletionBlocker = topic.archivedAt && this.topicDeletionBlocker(id);
+    return {
+      ...topic, captures, thread, initiative: this.initiatives.get(id),
+      ...(thinking.length ? { thinking } : {}),
+      ...(wayfinder.length ? { wayfinder } : {}),
+      ...(deletionBlocker ? { deletionBlocker } : {}),
+    };
   }
 
   isTopicArchived(id: string): boolean {
@@ -286,6 +297,49 @@ export class WorkflowStore {
         .run(archivedAt, archivedAt, id);
       if (archivedAt !== null) this.focus.clearTopic(id);
       return this.getTopic(id);
+    });
+  }
+
+  private topicDeletionBlocker(id: string): string | null {
+    const unfinished = this.database.prepare(`
+      SELECT 1 FROM ai_runs WHERE topic_id = ? AND status NOT IN ('completed', 'unfinished')
+      UNION ALL
+      SELECT 1 FROM thinking_sessions WHERE topic_id = ? AND status NOT IN ('ready', 'unfinished')
+      UNION ALL
+      SELECT 1 FROM wayfinder_runs WHERE topic_id = ? AND status NOT IN ('completed', 'no-map')
+      LIMIT 1
+    `).get(id, id, id);
+    if (unfinished) return 'Wait for work on this Topic to finish before deleting it.';
+
+    const workspace = this.database.prepare(`
+      SELECT 1 FROM ai_workspaces WHERE topic_id = ?
+      UNION ALL
+      SELECT 1 FROM wayfinder_runs WHERE topic_id = ?
+      LIMIT 1
+    `).get(id, id);
+    return workspace ? 'This Topic needs Paseo workspace cleanup before Home can delete it.' : null;
+  }
+
+  deleteTopic(id: string) {
+    return immediateTransaction(this.database, () => {
+      const topic = this.database.prepare('SELECT archived_at FROM topics WHERE id = ?').get(id);
+      if (!topic) return 'missing';
+      if (topic.archived_at === null) return 'Archive this Topic before deleting it.';
+
+      const blocker = this.topicDeletionBlocker(id);
+      if (blocker) return blocker;
+
+      this.focus.clearTopic(id);
+      this.wayfinder.deleteTopicRuns(id);
+      this.thinking.deleteTopicSessions(id);
+      this.ai.deleteTopicRuns(id);
+      this.database.prepare('DELETE FROM topic_revisits WHERE topic_id = ?').run(id);
+      this.database.prepare('DELETE FROM topic_thread_entries WHERE topic_id = ?').run(id);
+      this.database.prepare('DELETE FROM tasks WHERE topic_id = ?').run(id);
+      this.database.prepare('DELETE FROM initiatives WHERE topic_id = ?').run(id);
+      this.database.prepare('DELETE FROM captures WHERE topic_id = ?').run(id);
+      this.database.prepare('DELETE FROM topics WHERE id = ?').run(id);
+      return 'deleted';
     });
   }
 

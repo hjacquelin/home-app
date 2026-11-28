@@ -148,10 +148,10 @@ export function registerUsageReview(
         return reply.code(400).send({ message: 'Choose tasks from this review.' });
       }
       const requests = tasks.map(({ captureId, text, id }) => ({
-        topicId: store.topicForCapture(captureId)!, text, requestId: id,
+        captureId, text, requestId: id,
       }));
       if (!workflow.addUsageReviewTasks(requests, now().toISOString())) {
-        return reply.code(409).send({ message: 'Restore the Topics before adding their follow-up tasks.' });
+        return reply.code(409).send({ message: 'Follow-up tasks need Topics that are available in the Library.' });
       }
       return store.review(review.id);
     },
