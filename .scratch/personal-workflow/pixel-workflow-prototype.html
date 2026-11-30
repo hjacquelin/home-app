@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home workflow prototype</title>
+<!-- Compare ways into past work on Focus Home using ?variant=top, search, library, or recent. -->
+<style>
+:root{font:16px/1.45 system-ui,sans-serif;color:#202b29;background:#e8eeeb}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:450px;min-height:100dvh;background:#f9faf8}
+header,main,details{padding:16px 20px}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d9e2de}
+header strong{font-size:1.25rem}
+h1{font-size:1.75rem;line-height:1.15;margin:0 0 16px}
+h2{font-size:1.05rem;margin:20px 0 8px}
+p{margin:8px 0 14px;overflow-wrap:anywhere}
+small,.meta{color:#4b5c56}
+button,textarea,input,select{font:inherit}
+button,select{min-height:44px;border:1px solid #c6d7d0;border-radius:9px;background:#fff;color:#184c3c;padding:8px 12px;cursor:pointer}
+.primary{background:#185944;color:#fff;border-color:#185944}
+button:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid #368369;outline-offset:2px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.row{display:block;width:100%;margin:7px 0;text-align:left;overflow-wrap:anywhere}
+.row small{display:block}
+.review{background:#eef5ef;border:1px solid #c6dbce;border-left:4px solid #368369;border-radius:10px;padding:12px}
+.review h2,.topic-group h2{margin-top:0}
+.home-focus-card{padding:16px;background:#e6f1eb;border-radius:12px;margin-top:16px}
+.home-focus-card h2{margin-top:0}
+.home-focus-card .row{background:#f9faf8}
+.home-focus-card .topic-title-link{border:0;background:transparent;padding:0;text-align:left;text-decoration:underline;text-underline-offset:4px;max-width:100%;overflow-wrap:anywhere}
+.home-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}
+.home-heading h1{margin:0}
+.past-work{border-top:1px solid #d9e2de;margin-top:8px;padding-top:4px}
+.past-work form{display:flex;gap:8px}
+.past-work input{min-width:0}
+.library-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.library-grid .row{margin:0}
+.quiet-link{border:0;background:transparent;text-decoration:underline;text-underline-offset:4px;padding-left:0}
+button:disabled{cursor:default;background:#edf0ee;color:#4b5c56}
+.home-switcher{position:sticky;bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:100%;margin:24px auto 0;padding:5px 8px;border-radius:30px;background:#202b29;color:#fff;font-size:.9rem}
+.home-switcher button{border:0;background:transparent;color:inherit;border-radius:50%;min-width:44px}
+input[type=text]{width:100%;min-height:44px;padding:8px 10px;border:1px solid #9db6aa;border-radius:8px}
+.topic-title{display:flex;align-items:start;justify-content:space-between;gap:12px}
+.topic-title h1{overflow-wrap:anywhere}
+.topic-title button{flex-shrink:0}
+.timeline{list-style:none;margin:0;padding:0 0 0 12px}
+.timeline li{position:relative;padding:0 0 14px 18px;border-left:2px solid #c6d7d0}
+.timeline li::before{content:"";position:absolute;top:5px;left:-6px;width:10px;height:10px;border-radius:50%;background:#50826e}
+.timeline .reflection::before{border-radius:2px;background:#777769}
+.timeline .report::before{border-radius:2px;background:#296452;transform:rotate(45deg)}
+.timeline .task::before{border-radius:2px;background:#527480}
+.timeline p{margin-bottom:0}
+.timeline time{display:block;color:#4b5c56;font-size:.8rem}
+.timeline .linked::before{background:#f9faf8;border:2px solid #50826e}
+.preview{text-align:left;width:100%;margin:7px 0}
+.preview strong,.preview small{display:block}
+.preview small{margin-top:4px}
+.map-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.notice,.panel{border-radius:10px;padding:12px;background:#e6f1eb;margin:0 0 12px}
+textarea{display:block;width:100%;min-height:140px;border:1px solid #9db6aa;border-radius:10px;padding:12px}
+textarea[aria-invalid=true]{border-color:#a33128}
+details{border-top:1px solid #d9e2de}
+summary{cursor:pointer;min-height:44px;display:list-item;padding-top:10px}
+label{display:block;margin:8px 0}
+select{display:block;width:100%}
+#feedback{padding:0 20px;color:#185944}
+#feedback:not(:empty){padding-top:12px}
+</style>
+<header>
+  <strong>Home</strong>
+  <nav aria-label="Main navigation">
+    <button data-go="home">Home</button>
+    <button class="primary" data-go="capture">New Capture</button>
+  </nav>
+</header>
+<div id="feedback" role="status"></div>
+<main id="screen"></main>
+<template id="map-content">## Destination
+
+A concrete plan for a small everyday experiment that tests frictionless capture, optional AI-assisted clarification, a home for picking things back up, and a way to learn from what gets captured and what happens afterward.
+
+## Notes
+
+- Use one inbox for a brain dump across life domains, including thoughts that are hard to name. Capture should feel complete on its own, with no required title, category, or follow-up.
+- Make it easy to start working through an entry when the user chooses. Preserve room to add a reflection even when the entry never becomes a task or Initiative.
+- The home should make it easy to return to chosen work after time away and keep past captures available.
+- Learn from both usage and content. Look for recurring themes and friction, let the user choose which entries AI reviews, and leave room for their account of what happened.
+- Consult grilling and domain-modeling for live decisions. Consider existing devices and Matt Pocock skills where they fit the selected workflow.
+
+## Decisions so far
+
+- [Define what makes capture feel effortless](issues/01-define-low-friction-capture.md) — Save typed or spoken fragments from the phone into one inbox and confirm they landed.
+- [Choose how to revisit a capture](issues/02-choose-how-to-revisit-a-capture.md) — Reopen a capture to reflect or think it through with AI, with approval for linked work and a manual start for AI tasks.
+- [Define what the home should show on return](issues/03-define-the-home-view.md) — Put AI results awaiting review first and unfinished tasks next, with one active shortcut and a shared browsing area.
+- [Decide what the experiment should learn from use](issues/04-decide-what-to-learn-from-use.md) — Use a phone reminder and optional review to learn from inactivity, and use the personal workflow effort to test finding linked exploration and implementation.
+- [Choose the phone capture setup](issues/05-choose-the-phone-capture-setup.md) — Save typed or Gboard-dictated text directly from a Pixel home-screen entry into one inbox, with visible save confirmation.
+- [Choose how to keep revisit history and run AI tasks](issues/06-choose-how-to-keep-revisit-history-and-run-ai-tasks.md) — Give each Topic a reusable Paseo workspace and keep linked sessions and final reports accessible in the app.
+- [Choose how Wayfinder fits the experiment](issues/07-choose-how-wayfinder-fits-the-experiment.md) — Link tracker records from Threads and start ticket drafting from an Initiative in Paseo.
+- [Compare app storage options](issues/09-compare-app-storage-options.md) — SQLite fits the single-user, same-host experiment. The comparison covers when files or PostgreSQL would be preferable.
+- [Compare web app stacks](issues/10-compare-web-app-stacks.md) — Fastify gives the app direct control of server startup and shutdown. React Router and SvelteKit provide integrated routing and forms.
+- [Choose the technical stack for the experiment](issues/08-choose-the-technical-stack.md) — Use a React/Vite PWA with Fastify and SQLite on the personal PC over Tailscale Serve, with Vitest, Fallow, and Playwright.
+
+- [Prototype the Pixel Capture, Home, and Thread flows](issues/11-prototype-pixel-capture-home-and-thread.md) — Open the saved Capture, use Focus and Library on Home, and use a shared Topic layout with a chronological timeline and review that returns to its origin.
+
+## Not yet specified
+
+## Out of scope
+
+- Building, deploying, or running the experiment is follow-on work. This map ends with a plan the user can try.
+</template>
+<details>
+  <summary>Prototype walkthrough</summary>
+  <p>Captures and review changes reset when you reload.</p>
+  <div class="actions">
+    <button data-go="capture" data-sample="true">Try a stray thought</button>
+    <button data-go="home">Return after a week</button>
+    <button data-go="browse">Find exploration and implementation</button>
+  </div>
+</details>
+<script>
+const initialState = { route: "home", reportOrigin: "home", entries: [], reviewed: false, notice: "", draft: "", activity: {}, names: {}, initiatives: [] };
+
+function reduce(state, action) {
+  switch (action.type) {
+    case "navigate":
+      return { ...state, route: action.route, notice: "", draft: action.draft ?? "",
+        reportOrigin: action.route === "report" && state.route !== "report" ? state.route : state.reportOrigin };
+    case "save": {
+      if (!action.text.trim()) return { ...state, notice: "Enter a thought to save." };
+      const entries = [...state.entries, action.text];
+      return { ...state, entries, draft: "", notice: "Capture saved.",
+        route: "saved/" + (entries.length - 1) };
+    }
+    case "review":
+      return { ...state, route: state.reportOrigin, reviewed: true, notice: "Report marked as reviewed." };
+    case "rename":
+      return { ...state, names: { ...state.names, [action.topic]: action.name }, route: action.topic, notice: "Topic renamed." };
+    case "start-initiative": {
+      if (hasInitiative(state, action.topic)) return state;
+      const route = "initiative/" + state.initiatives.length;
+      const initiatives = [...state.initiatives, { name: action.name, source: action.topic, spec: action.spec }];
+      return reduce({ ...state, initiatives }, { type: "record", topic: action.topic, route,
+        notice: "Initiative started.", item: { type: "linked", title: "Initiative started", route, text: action.name } });
+    }
+    case "record": {
+      const items = state.activity[action.topic] ?? [];
+      const activity = { ...state.activity, [action.topic]: [...items, action.item] };
+      return { ...state, activity, route: action.route, notice: action.notice ?? "" };
+    }
+    default:
+      return state;
+  }
+}
+
+function hasInitiative(state, topic) {
+  return topic === "topic" || state.initiatives.some(initiative => initiative.source === topic);
+}
+</script>
+<script>
+const screen = document.querySelector("#screen");
+const feedback = document.querySelector("#feedback");
+let state = initialState;
+
+const captureText = "I keep losing little thoughts, and when I come back a week later I forget where I left off.";
+const workflowSummary = "You chose the app stack. Next up is trying the Pixel Capture, Home, and Thread flows.";
+const initiativeName = "Build the personal workflow experiment";
+const initiativeSummary = "The Pixel walkthrough informs the first implementation tickets. The draft ticket set is ready to review.";
+const sampleSpec = "Personal workflow experiment spec";
+const homeVariants = ["top", "search", "library", "recent"];
+let homeVariant = new URLSearchParams(location.search).get("variant");
+if (!homeVariants.includes(homeVariant)) homeVariant = "library";
+let browseQuery = "";
+const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+}[char]));
+
+function row(route, label, description = "", style = "") {
+  return '<button class="row ' + style + '" data-go="' + route + '">' + escapeHtml(label) +
+    (description ? '<small>' + escapeHtml(description) + '</small>' : "") + '</button>';
+}
+
+function preview(route, title, text) {
+  return '<button class="preview" data-go="' + route + '"><strong>' +
+    escapeHtml(title) + "</strong><small>" + escapeHtml(text) + "</small></button>";
+}
+
+function eventItem(type, when, title, content) {
+  return '<li class="' + type + '"><time>' + when + '</time><strong>' + title + '</strong>' + content + '</li>';
+}
+
+function topicName(topic) {
+  if (state.names[topic]) return state.names[topic];
+  if (topic === "topic") return "Personal workflow";
+  if (topic === "initiative") return initiativeName;
+  if (topic.startsWith("initiative/")) return state.initiatives[Number(topic.split("/")[1])].name;
+  return "Untitled Capture";
+}
+
+function topicPage(topic, title, kind, summary, history, review = "") {
+  const items = state.activity[topic] ?? [];
+  const added = items.map(item => eventItem(item.type, "Just now", item.title,
+    item.route ? row(item.route, item.type === "linked" ? topicName(item.route) : item.text) :
+      "<p>" + escapeHtml(item.text) + "</p>")).join("");
+  return '<div class="topic-title"><h1>' + escapeHtml(title) + '</h1>' +
+    '<button data-go="rename/' + topic + '">Rename</button></div><p class="meta">' + kind + "</p>" +
+    '<section class="panel"><h2>Summary</h2><p>' + escapeHtml(summary) + "</p>" + review + "</section>" +
+    '<div class="actions">' + row("reflect/" + topic, "Add a reflection") +
+    row("think/" + topic, "Think it through with AI") +
+    (kind === "Initiative" && !items.some(item => item.route === "tickets/" + topic) ?
+      row("tickets/" + topic, "Draft implementation tickets") : "") +
+    (kind === "Capture" ? (hasInitiative(state, topic)
+      ? '<button class="row" disabled>Start an Initiative<small>An Initiative already exists for this Capture.</small></button>'
+      : row("start/" + topic, "Start an Initiative")) : "") +
+    '</div><h2>Timeline</h2><ol class="timeline">' + history + added + "</ol>";
+}
+
+function browseSearch() {
+  return '<form data-browse-search><input name="query" type="text" aria-label="Search Captures and Initiatives"' +
+    ' placeholder="Search Captures and Initiatives" value="' + escapeHtml(browseQuery) + '">' +
+    '<button type="submit">Search</button></form>';
+}
+
+function topicPreviews() {
+  return {
+    captures: [
+      ...state.entries.map((text, index) => ["saved/" + index, topicName("saved/" + index), text]).reverse(),
+      ["topic", topicName("topic"), captureText]
+    ],
+    initiatives: [
+      ...state.initiatives.map((item, index) => ["initiative/" + index, topicName("initiative/" + index),
+        "Started from " + topicName(item.source)]).reverse(),
+      ["initiative", topicName("initiative"), initiativeSummary]
+    ]
+  };
+}
+
+function renderHome() {
+  const active = topicName("topic");
+  const other = topicName("initiative");
+  const review = state.reviewed ? "" : '<section class="review"><h2>AI results awaiting review</h2>' +
+    row("report", "Compare web app stacks", active + " · Final AI report") + "</section>";
+  const topBrowse = homeVariant === "top" ? '<button data-go="browse">Browse</button>' : "";
+  const { captures, initiatives } = topicPreviews();
+  let lowerBrowse = "";
+  if (homeVariant === "search") {
+    lowerBrowse = '<section class="past-work"><h2>Find something</h2>' + browseSearch() +
+      '<button class="quiet-link" data-go="browse">See all Captures and Initiatives</button></section>';
+  } else if (homeVariant === "library") {
+    lowerBrowse = '<section class="past-work"><h2>Library</h2><div class="library-grid">' +
+      row("browse/captures", "Captures", String(captures.length)) +
+      row("browse/initiatives", "Initiatives", String(initiatives.length)) + '</div></section>';
+  } else if (homeVariant === "recent") {
+    lowerBrowse = '<section class="past-work"><h2>Recent Captures</h2>' +
+      captures.slice(0, 2).map(item => preview(...item)).join("") +
+      '<button class="quiet-link" data-go="browse">See all Captures and Initiatives</button></section>';
+  }
+  const name = { top: "Top action", search: "Search", library: "Library", recent: "Recent Captures" }[homeVariant];
+  return '<div class="home-heading"><h1>Home</h1>' + topBrowse + '</div>' + review +
+    '<section class="home-focus-card"><p class="meta">Active Topic</p>' +
+    '<h2><button class="topic-title-link" data-go="topic">' + escapeHtml(active) + '</button></h2>' +
+    '<p>' + workflowSummary + '</p>' + row("task", "Try the Pixel navigation", "Next task") +
+    '</section><details><summary>Other unfinished work · 1</summary>' +
+    row("initiative", other) + row("implementation", "Review draft implementation tickets") +
+    '</details>' + lowerBrowse +
+    '<nav class="home-switcher" aria-label="Compare ways to browse">' +
+    '<button data-variant="-1" aria-label="Previous Browse option">‹</button><span>Browse · ' + name +
+    '</span><button data-variant="1" aria-label="Next Browse option">›</button></nav>';
+}
+
+function render() {
+  feedback.textContent = state.notice;
+  const [route, ...parts] = state.route.split("/");
+  const entry = parts[0];
+  const topic = parts.join("/");
+  switch (route) {
+    case "home":
+      screen.innerHTML = renderHome();
+      break;
+    case "task":
+      screen.innerHTML = "<h1>Try the Pixel navigation</h1><p class='meta'>Unfinished task · " + escapeHtml(topicName("topic")) + "</p>" +
+        "<p>Save a stray thought, then find the original exploration and linked implementation work.</p>" +
+        row("capture", "Try a Capture") + row("topic", "Open Topic");
+      break;
+    case "capture":
+      screen.innerHTML = '<h1>New Capture</h1><form><label for="thought">Your thought</label>' +
+        '<textarea id="thought" name="thought" placeholder="Type or use your keyboard microphone">' +
+        escapeHtml(state.draft) + '</textarea><div class="actions">' +
+        '<button class="primary" type="submit">Save Capture</button></div></form>';
+      break;
+    case "saved": {
+      const original = escapeHtml(state.entries[Number(entry)]);
+      screen.innerHTML = topicPage(state.route, topicName(state.route), "Capture", state.entries[Number(entry)],
+        eventItem("", "Just now", "Original Capture", "<p>" + original + "</p>"));
+      break;
+    }
+    case "browse": {
+      const { captures, initiatives } = topicPreviews();
+      const group = (title, items) => {
+        const matching = items.filter(([, name, text]) =>
+          (name + " " + text).toLowerCase().includes(browseQuery.toLowerCase()));
+        return "<h2>" + title + "</h2>" +
+          (matching.length ? matching.map(item => preview(...item)).join("") : "<p>No matches.</p>");
+      };
+      screen.innerHTML = entry
+        ? "<h1>" + (entry === "captures" ? "Captures" : "Initiatives") + "</h1>" +
+          (entry === "captures" ? captures : initiatives).map(item => preview(...item)).join("") +
+          '<button class="quiet-link" data-go="browse">See all Captures and Initiatives</button>'
+        : '<h1>Browse</h1><div class="past-work">' + browseSearch() + '</div>' +
+          group("Captures", captures) + group("Initiatives", initiatives);
+      break;
+    }
+    case "topic": {
+      screen.innerHTML = topicPage("topic", topicName("topic"), "Capture", workflowSummary,
+        eventItem("", "10 days ago", "Original Capture", '<p id="original-capture">' + captureText + '</p>') +
+        eventItem("reflection", "9 days ago", "Reflection", "<p>I want to be able to save a fragment and decide later what to do with it.</p>") +
+        eventItem("linked", "8 days ago", "Wayfinder map created", row("map", "Find a personal workflow worth trying", "Exploration")) +
+        eventItem("report", "7 days ago · morning", "Final AI report",
+          row("report", "Compare web app stacks", state.reviewed ? "✓ Reviewed" : "Awaiting review")) +
+        eventItem("linked", "7 days ago · midday", "Spec approved", row("spec", sampleSpec)) +
+        eventItem("linked", "7 days ago · afternoon", "Initiative started", row("initiative", topicName("initiative"))),
+        state.reviewed ? "" : row("report", "Compare web app stacks", "Awaiting review"));
+      break;
+    }
+    case "report":
+      screen.innerHTML = "<h1>Compare web app stacks</h1><p class='meta'>Final AI report · " +
+        (state.reviewed ? "Reviewed" : "Awaiting review") +
+        "</p><p>Fastify gives the app direct control over server startup and shutdown. React Router and SvelteKit provide integrated routing and forms.</p>" +
+        '<div class="actions">' + (state.reviewed ? "" :
+          '<button class="primary" data-review>Mark as reviewed</button>') +
+        '<button data-go="topic">Open Topic</button></div>';
+      break;
+    case "map":
+      screen.innerHTML = "<h1>Find a personal workflow worth trying</h1><p class='meta'>Wayfinder map</p>" +
+        row("topic", "Return to the source Thread") +
+        '<pre class="map-text">' + document.querySelector("#map-content").innerHTML + '</pre>';
+      break;
+    case "initiative": {
+      const item = entry === undefined ? null : state.initiatives[Number(entry)];
+      const source = item?.source ?? "topic";
+      screen.innerHTML = topicPage(state.route, topicName(state.route), "Initiative",
+        item ? "Started from " + topicName(source) : initiativeSummary,
+        eventItem("linked", item ? "Just now" : "7 days ago · afternoon", "Initiative started",
+          row(source === "topic" ? "original" : source, topicName(source), "Source Capture") +
+          row(item ? "spec/" + entry : "spec", item?.spec ?? sampleSpec, "Spec")) +
+        (item ? "" : eventItem("task", "6 days ago", "Implementation tickets drafted",
+          row("implementation", "Pixel workflow implementation tickets", "Sample ticket set"))));
+      break;
+    }
+    case "spec": {
+      const item = entry === undefined ? null : state.initiatives[Number(entry)];
+      screen.innerHTML = "<h1>Spec</h1>" + (item
+        ? "<p>" + escapeHtml(item.spec) + "</p>"
+        : "<h2>" + sampleSpec + "</h2><p>Try a Pixel capture flow, a Home view for returning to work, and linked exploration and implementation.</p>") +
+        row(item ? "initiative/" + entry : "initiative", "Open Initiative");
+      break;
+    }
+    case "rename":
+      screen.innerHTML = '<h1>Rename Topic</h1><form data-topic-action="rename" data-topic="' + topic +
+        '"><label for="name">Name</label><input id="name" name="name" type="text" required value="' +
+        escapeHtml(topicName(topic)) + '"><div class="actions"><button class="primary" type="submit">Save name</button>' +
+        '<button type="button" data-go="' + topic + '">Cancel</button></div></form>';
+      break;
+    case "start":
+      if (hasInitiative(state, topic)) {
+        screen.innerHTML = '<h1>Start an Initiative</h1><p>An Initiative already exists for this Capture.</p>' +
+          row(topic, "Return to Capture");
+        break;
+      }
+      screen.innerHTML = '<h1>Start an Initiative</h1><p>From ' + escapeHtml(topicName(topic)) + '</p>' +
+        '<form data-topic-action="start-initiative" data-topic="' + topic + '">' +
+        '<label for="name">Initiative name</label><input id="name" name="name" type="text" required>' +
+        '<label for="spec">Approved Spec reference</label><input id="spec" name="spec" type="text" required value="' +
+        (topic === "topic" ? sampleSpec : "") + '" placeholder="Spec title or path">' +
+        '<div class="actions"><button class="primary" type="submit">Start Initiative</button>' +
+        '<button type="button" data-go="' + topic + '">Cancel</button></div></form>';
+      break;
+    case "implementation":
+      screen.innerHTML = "<h1>Pixel workflow implementation tickets</h1><p class='meta'>Sample ticket set</p>" +
+        "<ul><li>Add the Pixel Capture entry point</li><li>Show results awaiting review and unfinished tasks on Home</li>" +
+        "<li>Link the source Thread and Initiative</li></ul>" +
+        row("initiative", "Open Initiative") + row("topic", "Open original exploration");
+      break;
+    case "reflect":
+      screen.innerHTML = '<h1>Add a reflection</h1><form data-reflect="' + topic + '">' +
+        '<label for="thought">Your reflection</label><textarea id="thought" name="thought" required></textarea>' +
+        '<div class="actions"><button class="primary" type="submit">Save reflection</button>' +
+        '<button type="button" data-go="' + topic + '">Cancel</button></div></form>';
+      break;
+    case "think":
+    case "tickets": {
+      const drafting = route === "tickets";
+      const started = (state.activity[topic] ?? []).some(item => item.route === state.route);
+      const label = drafting ? "Draft implementation tickets" : "Think it through with AI";
+      const prompt = drafting
+        ? "Uses the linked spec to propose an implementation ticket breakdown for your review in Paseo."
+        : "Uses this Topic’s history to help you think through what you captured.";
+      screen.innerHTML = "<h1>" + label + "</h1><p class='meta'>Simulated Paseo session</p><p>" + prompt + "</p>" +
+        (started ? (drafting
+          ? "<p>The draft is ready for your review in Paseo.</p>" + row("implementation", "View sample ticket breakdown")
+          : "<p>What part of this would you most like to understand or change?</p>")
+          : '<button class="primary" data-start-ai="' + topic + '">Run with AI</button>') +
+        row(topic, "Return to Topic");
+      break;
+    }
+  }
+}
+
+function dispatch(action) {
+  state = reduce(state, action);
+  render();
+}
+
+function focusScreen() {
+  const heading = screen.querySelector("h1");
+  heading.tabIndex = -1;
+  heading.focus();
+}
+
+function cycleHomeVariant(direction) {
+  const index = homeVariants.indexOf(homeVariant);
+  homeVariant = homeVariants[(index + direction + homeVariants.length) % homeVariants.length];
+  const url = new URL(location.href);
+  url.searchParams.set("variant", homeVariant);
+  try {
+    history.replaceState(null, "", url);
+  } catch {
+    // Some local file viewers restrict URL changes.
+  }
+  render();
+  screen.querySelector('[data-variant="' + direction + '"]').focus();
+}
+
+document.addEventListener("keydown", event => {
+  if (state.route !== "home" || event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  cycleHomeVariant(event.key === "ArrowLeft" ? -1 : 1);
+});
+
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.variant) {
+    cycleHomeVariant(Number(button.dataset.variant));
+    return;
+  }
+  if (button.dataset.go) {
+    const route = button.dataset.go;
+    if (route === "browse") browseQuery = "";
+    dispatch({ type: "navigate", route: route === "original" ? "topic" : route,
+      draft: button.dataset.sample ? "What if I used the walk home to notice which loose thoughts keep coming back?" : "" });
+    if (route === "original") {
+      const original = document.querySelector("#original-capture");
+      original.tabIndex = -1;
+      original.focus();
+    } else {
+      focusScreen();
+    }
+  }
+  if (button.hasAttribute("data-review")) {
+    dispatch({ type: "review" });
+    focusScreen();
+  }
+  if (button.hasAttribute("data-start-ai")) {
+    const topic = button.dataset.startAi;
+    const text = state.route.startsWith("tickets/") ? "Draft implementation tickets" : "Think it through with AI";
+    dispatch({ type: "record", topic, route: state.route, notice: "Sample session started.",
+      item: { type: "task", title: "AI session started", text, route: state.route } });
+    focusScreen();
+  }
+});
+
+screen.addEventListener("submit", event => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  if (event.target.hasAttribute("data-browse-search")) {
+    browseQuery = form.get("query").trim();
+    dispatch({ type: "navigate", route: "browse" });
+    focusScreen();
+    return;
+  }
+  const action = event.target.dataset.topicAction;
+  if (action) {
+    const name = form.get("name").trim();
+    const spec = form.get("spec")?.trim();
+    if (!name || (action === "start-initiative" && !spec)) {
+      feedback.textContent = action === "rename" ? "Enter a name." : "Enter a name and an approved Spec reference.";
+      return;
+    }
+    dispatch({ type: action, topic: event.target.dataset.topic, name, spec });
+    focusScreen();
+    return;
+  }
+  const text = form.get("thought");
+  const topic = event.target.dataset.reflect;
+  if (topic) {
+    if (!text.trim()) {
+      feedback.textContent = "Enter a reflection to save.";
+      return;
+    }
+    dispatch({ type: "record", topic, route: topic, notice: "Reflection saved.",
+      item: { type: "reflection", title: "Reflection", text } });
+    focusScreen();
+    return;
+  }
+  dispatch({ type: "save", text });
+  if (state.route === "capture") {
+    const field = screen.querySelector("textarea");
+    if (!text.trim()) {
+      field.value = text;
+      field.setAttribute("aria-invalid", "true");
+    }
+    field.focus();
+  } else {
+    focusScreen();
+  }
+});
+
+render();
+</script>
+</html>

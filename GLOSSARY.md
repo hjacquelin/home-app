@@ -1,0 +1,33 @@
+# Home
+
+The personal workflow covers saving thoughts and returning to them when the user chooses.
+
+## Language
+
+**Capture**:
+A thought saved as-is for possible later use, even when it is only a fragment.
+
+**Topic**:
+A container for related thoughts and work that the user can return to. A Capture or Initiative can start a Topic.
+
+**Archived Topic**:
+A **Topic** set aside by the user that retains its **Thread** and can be restored.
+
+**Thread**:
+The content of a Topic, made up of its Captures, Reflections, Takeaways, plans, tasks, and results. The user sees the Thread when they open the Topic.
+
+**Reflection**:
+An observation the user adds to a capture, often after thinking about it again or seeing what happened.
+
+**Takeaway**:
+An insight the user saves from thinking through a capture for later reflection or reuse.
+
+**Initiative**:
+A separate body of work, such as a software change or a real-world project, that the user explicitly chooses to start. An **Initiative** started from a **Capture** links back to it for as long as the **Capture** exists.
+_Avoid_: Project (for the app concept)
+
+**Spec**:
+A brief that describes the intended outcome, scope, and constraints of an Initiative.
+
+**Active**:
+The Capture or Initiative the user has chosen to keep handy as their current focus.

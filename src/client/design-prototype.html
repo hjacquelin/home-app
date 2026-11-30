@@ -1,0 +1,390 @@
+<!doctype html>
+<!-- Throwaway prototype. Open directly in a browser. All content and actions are local examples. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home design prototype</title>
+<style>
+  :root {
+    font: 16px/1.5 system-ui, sans-serif;
+    color: #20362c;
+    background: #e5ede6;
+    --green: #205640;
+    --muted: #53695d;
+    --line: #d9e4da;
+    --paper: #fafbf6;
+    --amber: #775020;
+    --amber-bg: #f7e7c9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button, a, textarea { font: inherit; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  a { color: inherit; text-decoration: none; }
+  button { color: inherit; cursor: pointer; }
+  :focus-visible { outline: 3px solid #407b61; outline-offset: 3px; }
+  .app { max-width: 460px; min-height: 100dvh; margin: auto; background: var(--paper); }
+  header {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+  }
+  header a:first-child { font-weight: 780; font-size: 1.15rem; letter-spacing: -.04em; }
+  main { padding: 22px 22px 112px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(2rem, 8vw, 2.65rem); line-height: 1.04; letter-spacing: -.055em; overflow-wrap: anywhere; }
+  h2 { font-size: 1.1rem; letter-spacing: -.025em; }
+  h3 { font-size: 1.22rem; line-height: 1.2; }
+  p + p { margin-top: 8px; }
+  .section { margin-top: 24px; }
+  .section > h2 { margin-bottom: 10px; }
+  .button, .row, summary {
+    min-height: 44px; display: flex; align-items: center; gap: 10px;
+    padding: 10px 13px; border: 1px solid var(--line); border-radius: 11px;
+    background: white; text-align: left;
+  }
+  .button { display: inline-flex; font-weight: 650; }
+  .primary { background: var(--green); color: white; border-color: var(--green); }
+  .row { width: 100%; justify-content: space-between; }
+  .row:hover, summary:hover { background: #f0f5ef; }
+  .row strong, .row small { display: block; }
+  .row small, .muted { color: var(--muted); }
+  .arrow { color: var(--muted); font-size: 1.25rem; }
+  .group { border: 1px solid var(--line); border-radius: 14px; background: white; }
+  .group > .row { border: 0; border-radius: 0; background: transparent; }
+  .group > .row:hover { background: #f0f5ef; }
+  .group > .row + .row { border-top: 1px solid var(--line); }
+  .group > .row:first-child { border-radius: 13px 13px 0 0; }
+  .group > .row:last-child { border-radius: 0 0 13px 13px; }
+  .focus {
+    display: block; padding: 16px; border: 1px solid var(--line);
+    border-radius: 16px; background: #eff5eb;
+  }
+  .focus h2 { margin: 8px 0 4px; }
+  .cue { display: inline-block; padding: 3px 8px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); font-size: .78rem; font-weight: 700; }
+  .hero { padding: 20px; border-radius: 17px; background: #224b39; color: white; }
+  .hero p { color: #dfede3; margin-top: 8px; }
+  .hero h2 { margin-top: 10px; font-size: 1.5rem; }
+  .hero .button { color: var(--green); margin-top: 15px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile {
+    min-height: 96px; padding: 12px; display: flex; flex-direction: column;
+    justify-content: space-between; border: 1px solid var(--line); border-radius: 13px;
+    background: #edf4e9; font-weight: 700;
+  }
+  .tile:last-child { grid-column: 1 / -1; min-height: 44px; flex-direction: row; background: white; }
+  .timeline { padding-left: 14px; border-left: 2px solid var(--line); }
+  .timeline a { display: block; padding: 10px 0; }
+  .timeline a + a { border-top: 1px solid var(--line); }
+  .timeline .cue { margin-bottom: 5px; }
+  .inline-library { display: flex; flex-wrap: wrap; gap: 6px; }
+  .inline-library a { flex: 1 1 auto; justify-content: center; }
+  .topic-context { margin: 0 0 10px; color: var(--muted); }
+  .thread { list-style: none; padding: 0 0 0 20px; margin: 16px 0 0 5px; border-left: 2px solid #cbded1; }
+  .entry { position: relative; padding: 0 0 23px; overflow-wrap: anywhere; }
+  .entry::before {
+    content: ''; position: absolute; top: 7px; left: -27px; width: 8px; height: 8px;
+    border: 2px solid #709883; border-radius: 50%; background: var(--paper);
+  }
+  .entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .entry time { color: var(--muted); font-size: .8rem; }
+  .entry p { margin-top: 5px; }
+  .entry .button { background: transparent; border-color: transparent; color: var(--green); padding-inline: 0; font-size: .875rem; }
+  .thread-end { margin-left: 25px; }
+  .quick-add { display: flex; gap: 6px; flex-wrap: wrap; }
+  .quick-add .button { background: #edf4e9; font-size: .875rem; }
+  .add-dock {
+    position: fixed; bottom: calc(72px + env(safe-area-inset-bottom)); left: 50%;
+    transform: translateX(-50%); max-width: 420px; width: calc(100% - 44px);
+    display: flex; justify-content: flex-end; pointer-events: none;
+  }
+  .add-dock button { pointer-events: auto; border-radius: 24px; box-shadow: 0 3px 14px #1c2f2730; }
+  main:has(.add-dock) { padding-bottom: 150px; }
+  details > summary { cursor: pointer; justify-content: space-between; font-weight: 650; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  details > .group { margin-top: 5px; }
+  dialog { width: min(420px, calc(100% - 26px)); padding: 18px; border: 1px solid var(--line); border-radius: 16px; color: inherit; background: var(--paper); }
+  dialog::backdrop { background: #182f2580; }
+  #add-sheet { margin: auto auto 0; }
+  #add-sheet .group { margin: 12px 0 8px; }
+  textarea { display: block; width: 100%; min-height: 105px; resize: vertical; padding: 10px; border: 1px solid #8ca999; border-radius: 10px; margin: 6px 0 12px; }
+  label { display: block; margin-top: 14px; }
+  .notice { margin-top: 12px; padding: 9px 12px; border-radius: 9px; background: #e7f0e6; }
+  .switcher {
+    position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%;
+    transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+    max-width: calc(100% - 16px); padding: 4px; border-radius: 28px;
+    color: white; background: #1c2f27; box-shadow: 0 3px 14px #1c2f2740;
+  }
+  .switcher button { flex: 0 0 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: #ffffff18; }
+  .switcher[hidden] { display: none; }
+  .switcher output { min-width: 158px; text-align: center; padding: 0 2px; font-size: .84rem; font-weight: 680; }
+  @media (min-width: 520px) {
+    .app { box-shadow: 0 0 60px #24433414; }
+    main { padding-inline: 26px; }
+  }
+</style>
+<div class="app">
+  <header><a href="?screen=home" data-screen="home">Home</a><a class="button primary" href="?screen=capture" data-screen="capture">New Capture</a></header>
+  <main id="screen"></main>
+</div>
+<nav class="switcher" aria-label="Prototype variants">
+  <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+  <output id="variant"></output>
+  <button type="button" data-step="1" aria-label="Next variant">→</button>
+</nav>
+<dialog id="editor">
+  <form method="dialog">
+    <h2 id="editor-title"></h2>
+    <label for="entry-text">Your text</label>
+    <textarea id="entry-text" name="text" required></textarea>
+    <button class="button primary" type="button" data-save>Save</button>
+    <button class="button" type="button" data-cancel>Cancel</button>
+  </form>
+</dialog>
+<dialog id="add-sheet" aria-labelledby="add-sheet-title">
+  <h2 id="add-sheet-title">Add to Topic</h2>
+  <div class="group" id="sheet-actions"></div>
+  <button class="button" type="button" data-close-sheet>Cancel</button>
+</dialog>
+<script>
+  const variants = ['A', 'B', 'C'];
+  const names = {
+    home: ['Grouped list', 'Focus card', 'Daily outline'],
+    topic: ['End-of-thread menu', 'Floating Add', 'Inline shortcuts'],
+  };
+  const library = [
+    ['captures', 'Captures', 'Saved thoughts'],
+    ['initiatives', 'Initiatives', 'Work you’ve chosen to start'],
+    ['archived', 'Archived', 'Topics set aside'],
+  ];
+  const topics = {
+    reading: { title: 'Make more time to read', section: 'captures', entries: [
+      ['Capture', 'I read more when there’s already a book within reach. Try keeping one by the sofa.'],
+      ['Reflection', 'Ten minutes after dinner feels easier to protect than an hour at the weekend.'],
+      ['Task', 'Pick a book for this week.'],
+    ] },
+    garden: { title: 'A better spot for herbs', section: 'captures', entries: [
+      ['Capture', 'The kitchen windowsill gets more morning light than I thought.'],
+    ] },
+    office: { title: 'Refresh the home office', section: 'initiatives', entries: [
+      ['Capture', 'Make the desk comfortable enough for writing and calls.'],
+      ['Task', 'Measure the space beside the desk.'],
+    ] },
+    walks: { title: 'Weekend walking routes', section: 'archived', entries: [
+      ['Capture', 'Save a short loop to revisit when the weather clears.'],
+    ] },
+  };
+  const actions = [
+    ['Reflection', 'Add a reflection', 'Reflection'],
+    ['Takeaway', 'Save a takeaway', 'Takeaway'],
+    ['Capture', 'Add a related Capture', 'Related Capture'],
+    ['Task', 'Add a task', 'Task'],
+  ];
+  const screen = document.querySelector('#screen');
+  const editor = document.querySelector('#editor');
+  const addSheet = document.querySelector('#add-sheet');
+  let editing;
+  let notice = '';
+  let current = readLocation();
+
+  function escapeHtml(value) {
+    const node = document.createElement('span');
+    node.textContent = value;
+    return node.innerHTML;
+  }
+
+  function readLocation() {
+    const params = new URLSearchParams(location.search);
+    return {
+      page: params.get('screen') || 'home',
+      variant: variants.includes(params.get('variant')) ? variants.indexOf(params.get('variant')) : 1,
+      item: params.get('item') || '',
+    };
+  }
+
+  function href(page, item = '', variant = current.variant) {
+    const params = new URLSearchParams({ variant: variants[variant], screen: page });
+    if (item) params.set('item', item);
+    return '?' + params;
+  }
+
+  function link(page, item, label, style = '') {
+    return `<a class="${style}" href="${href(page, item)}" data-screen="${page}" data-item="${item}">${label}</a>`;
+  }
+
+  function arrow() {
+    return '<span class="arrow" aria-hidden="true">›</span>';
+  }
+
+  function home(variant) {
+    const task = '<span class="cue">Next task</span> Pick a book for this week';
+    const review = link('topic', 'office', '<span>Review office plans</span>' + arrow(), 'row');
+    const unfinished = `<details class="section"><summary>Other unfinished work ${arrow()}</summary>${review}</details>`;
+    const settings = '<div class="section"><details><summary>Tools and settings ' + arrow() + '</summary><p class="notice">Review usage and reminders are outside this prototype.</p></details></div>';
+    let reviewAndFocus;
+    let libraryLinks;
+    if (variant === 0) {
+      reviewAndFocus = `<section class="section"><h2>Ready for review</h2>${review}</section>
+        <section class="section" aria-label="Focus">${link('topic', 'reading', '<span class="cue">Active Topic</span><h2>Make more time to read</h2><p>Pick a book for this week</p>', 'focus')}</section>`;
+      libraryLinks = '<div class="group">' + library.map(([key, title, detail]) =>
+        link('library', key, `<span><strong>${title}</strong><small>${detail}</small></span>${arrow()}`, 'row')).join('') + '</div>';
+    } else if (variant === 1) {
+      reviewAndFocus = `<section class="section"><h2>Ready for review</h2>${review}</section>
+        <section class="section hero"><span class="cue">Active Topic</span><h2>Make more time to read</h2>
+        <p>Pick a book for this week.</p>${link('topic', 'reading', 'Open Topic ' + arrow(), 'button')}</section>`;
+      libraryLinks = '<div class="tiles">' + library.map(([key, title, detail]) =>
+        link('library', key, `<span>${title}</span><small class="muted">${detail}</small>`, 'tile')).join('') + '</div>';
+    } else {
+      reviewAndFocus = `<div class="section timeline">
+        ${link('topic', 'office', '<h2>Ready for review</h2><span class="muted">Review office plans</span>')}
+        ${link('topic', 'reading', `<h2>Make more time to read</h2><p>${task}</p>`)}
+        </div>`;
+      libraryLinks = '<div class="inline-library">' + library.map(([key, title]) =>
+        link('library', key, title, 'button')).join('') + '</div>';
+    }
+    return `<h1>Home</h1>${reviewAndFocus}${unfinished}<section class="section"><h2>Library</h2>${libraryLinks}</section>${settings}`;
+  }
+
+  function libraryPage(section) {
+    const [key, title] = library.find(([key]) => key === section) || library[0];
+    const rows = Object.entries(topics).filter(([, topic]) => topic.section === key).map(([id, topic]) =>
+      link('topic', id, `<span><strong>${escapeHtml(topic.title)}</strong><small>${escapeHtml(topic.entries[0][1])}</small></span>${arrow()}`, 'row')).join('');
+    return `<p class="topic-context">${link('home', '', '‹ Home')}</p><h1>${title}</h1><div class="section group">${rows}</div>`;
+  }
+
+  function topicPage(id, variant) {
+    const topic = Object.hasOwn(topics, id) ? topics[id] : topics.reading;
+    const archive = topic.section === 'archived';
+    const section = library.find(([key]) => key === topic.section)[1];
+    const actionButton = ([kind, label, short], style) =>
+      `<button type="button" class="${style}" data-action="${kind}" aria-label="${label}">${short}</button>`;
+    const rows = actions.map(action => actionButton(action, 'row')).join('');
+    document.querySelector('#sheet-actions').innerHTML = rows;
+    const add = archive ? '<p class="section muted">This Topic is archived.</p>' : [
+      `<details class="thread-end"><summary><span>+ Add to Topic</span>${arrow()}</summary><div class="group">${rows}</div></details>`,
+      '<div class="add-dock"><button type="button" class="button primary" data-open-sheet aria-label="Add to Topic">+ Add</button></div>',
+      `<div class="thread-end quick-add" role="group" aria-label="Add to Topic">
+        ${actionButton(actions[0], 'button')}${actionButton(actions[3], 'button')}
+        <button type="button" class="button" data-open-sheet aria-label="More ways to add to Topic">More</button>
+      </div>`,
+    ][variant];
+    return `<p class="topic-context">${link('library', topic.section, '‹ ' + section)}</p>
+      <h1>${escapeHtml(topic.title)}</h1>${notice ? `<p class="notice" role="status">${notice}</p>` : ''}
+      <section class="section"><h2>Thread</h2><ol class="thread" role="list">${topic.entries.map(([kind, content, date], index) =>
+        `<li class="entry"><div class="entry-heading"><strong>${kind}</strong>
+        <time datetime="${date || ['2026-11-21', '2026-11-23', '2026-11-24'][index]}">${date ? 'Today' : ['21 Nov', '23 Nov', '24 Nov'][index]}</time></div>
+        <p>${escapeHtml(content)}</p>
+        ${kind === 'Capture' && !archive ? '<button type="button" class="button" data-preview-ai>Think it through with AI</button>' : ''}</li>`).join('')}</ol>${add}</section>`;
+  }
+
+  function render() {
+    const { page, variant, item } = current;
+    const name = (names[page] || names.home)[variant];
+    document.querySelector('.switcher').hidden = !Object.hasOwn(names, page);
+    document.querySelector('#variant').textContent = `Prototype · ${variants[variant]} · ${name}`;
+    for (const anchor of document.querySelectorAll('header a')) anchor.href = href(anchor.dataset.screen);
+    if (page === 'topic') screen.innerHTML = topicPage(item, variant);
+    else if (page === 'library') screen.innerHTML = libraryPage(item);
+    else if (page === 'capture') screen.innerHTML = `<h1>New Capture</h1><form id="capture-form">
+      <label for="capture-text">Your thought</label><textarea id="capture-text" name="text" required></textarea>
+      <button class="button primary" type="button" data-save>Save Capture</button></form>`;
+    else screen.innerHTML = home(variant);
+  }
+
+  function updateLocation(next, replace = false) {
+    current = next;
+    try {
+      const url = href(next.page, next.item, next.variant);
+      if (replace) history.replaceState(null, '', url);
+      else history.pushState(null, '', url);
+    } catch (error) {
+      // An embedded file preview can render scripts while blocking URL changes.
+      if (error.name !== 'SecurityError') throw error;
+    }
+  }
+
+  function navigate(page, item = '') {
+    updateLocation({ ...current, page, item });
+    window.scrollTo(0, 0);
+    render();
+    const heading = screen.querySelector('h1');
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+
+  function cycle(step) {
+    const variant = (current.variant + step + variants.length) % variants.length;
+    updateLocation({ ...current, variant }, true);
+    render();
+  }
+
+  document.addEventListener('click', event => {
+    const anchor = event.target.closest('[data-screen]');
+    const step = event.target.closest('[data-step]');
+    const action = event.target.closest('[data-action]');
+    if (anchor && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      notice = '';
+      navigate(anchor.dataset.screen, anchor.dataset.item);
+    } else if (step) {
+      cycle(Number(step.dataset.step));
+    } else if (event.target.closest('[data-open-sheet]')) {
+      addSheet.showModal();
+    } else if (event.target.closest('[data-close-sheet]')) {
+      addSheet.close();
+    } else if (event.target.closest('[data-save]')) {
+      save(event.target.closest('form'));
+    } else if (event.target.closest('[data-cancel]')) {
+      editor.close();
+    } else if (action) {
+      if (addSheet.open) addSheet.close();
+      editing = action.dataset.action;
+      editor.querySelector('#editor-title').textContent = actions.find(([kind]) => kind === editing)[1];
+      editor.querySelector('form').reset();
+      editor.returnValue = '';
+      editor.showModal();
+    } else if (event.target.closest('[data-preview-ai]')) {
+      notice = 'AI actions are outside this prototype.';
+      render();
+      screen.querySelector('[role="status"]').scrollIntoView({ block: 'nearest' });
+    }
+  });
+
+  document.addEventListener('keydown', event => {
+    if (editor.open || addSheet.open || !Object.hasOwn(names, current.page) || event.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      cycle(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
+
+  function save(form) {
+    if (!form.reportValidity()) return;
+    const text = new FormData(form).get('text').trim();
+    if (!text) return;
+    const date = new Date().toISOString().slice(0, 10);
+    if (form.closest('dialog')) {
+      const { item } = current;
+      const topic = Object.hasOwn(topics, item) ? topics[item] : topics.reading;
+      topic.entries.push([editing, text, date]);
+      editor.close();
+      notice = editing + ' saved.';
+      render();
+      screen.querySelector('[role="status"]').scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const id = 'capture-' + Date.now();
+    topics[id] = { title: text.length > 55 ? text.slice(0, 55) + '…' : text, section: 'captures', entries: [['Capture', text, date]] };
+    notice = 'Capture saved.';
+    navigate('topic', id);
+  }
+
+  document.addEventListener('submit', event => {
+    event.preventDefault();
+    save(event.target);
+  });
+
+  window.addEventListener('popstate', () => { current = readLocation(); notice = ''; render(); });
+  render();
+</script>
+</html>

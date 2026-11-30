@@ -1,0 +1,9 @@
+## Spec review of 6ed6c3c
+
+1. **P1 — Deletion can skip a dedicated workspace when a completion callback wins the race.** The spec says to “Apply these checks consistently when updates or completion callbacks race with lifecycle requests” and include “dedicated run workspaces whose exclusive ownership Home can establish” (lines 45, 47). AI and Wayfinder observers can save a terminal result while the launch promise is still pending. Deletion then passes the status checks, but cleanup ignores a draft until `dispatched` or a Wayfinder workspace until `confirmed`. Those flags are written after launch returns, by which point deletion can have removed the run. See `src/server/ai-runs.ts:105,181`, `src/server/wayfinder.ts:23,115`, `src/server/workflow-store.ts:306`, and `src/server/workspace-cleanup-store.ts:23`.
+
+2. **P1 — An interrupted Thinking session can block deletion indefinitely.** The spec says to “allow existing run completion and recovery to persist results” (line 43). Thinking attaches its Paseo observer only when it creates a session, with no startup recovery. After a Home restart, a previously running session can stay running locally even after Paseo finishes it, leaving the archived Thread without the result and deletion blocked. See `src/server/thinking.ts:39,50,107` and `src/server/workflow-store.ts:310`.
+
+3. **P2 — A ticket-drafting request racing deletion can return 500.** The spec requires consistent checks “when updates or completion callbacks race with lifecycle requests” (line 45). While the request awaits separate-host verification, the Topic can be archived and deleted. The final check treats a missing Topic as unarchived and proceeds to insert a task referencing the deleted Topic. See `src/server/ai-runs.ts:250,258`, `src/server/workflow-store.ts:293`, and `src/server/ai-store.ts:148`.
+
+Static review. No code changes or tests run.
