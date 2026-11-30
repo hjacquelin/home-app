@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ActionMenu } from './action-menu.tsx';
 import { reportPath, runStatuses, SessionLinks } from './ai-reports.tsx';
 import type { ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
@@ -96,13 +97,13 @@ export function TopicThread({ entries, previousVisit, completingTask, startingTa
                 <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">{entry.text}</p>
               )}
               {(entry.kind === 'original-capture' || entry.kind === 'capture') && (
-                <div className="actions">
+                <ActionMenu label="Capture actions" className="capture-actions">
                   <button type="button" disabled={busy} onClick={() => onThink(entry.id)}>Think it through with AI</button>
                   {!wayfinder.some(run => run.sourceCaptureId === entry.id && run.status !== 'completed' && run.status !== 'no-map') &&
                     <button type="button" disabled={busy} onClick={() => onWayfinder(entry.id)}>Explore with Wayfinder</button>}
                   <button type="button" disabled={busy || linkedCaptures.has(entry.id)}
                     onClick={() => onStartInitiative(entry.id)}>Start an Initiative</button>
-                </div>
+                </ActionMenu>
               )}
               {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
               {entry.kind === 'wayfinder-map' && (

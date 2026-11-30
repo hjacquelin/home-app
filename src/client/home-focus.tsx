@@ -11,8 +11,8 @@ function TaskLink({ topicId, task, navigate, next = false }: {
 }) {
   return (
     <PageLink className="button preview" href={'/topics/' + topicId + '#task-' + task.id} navigate={navigate}>
+      {next && <span className="focus-caption">Next task</span>}
       {task.text}
-      {next && <span className="muted">Next task</span>}
     </PageLink>
   );
 }
@@ -40,11 +40,12 @@ export function HomeFocus({ navigate }: { navigate: Navigate }) {
       <section className="active-topic" aria-label="Active Topic">
         {activeTopic ? (
           <>
-            <p className="muted">Active Topic</p>
-            <h2><PageLink href={'/topics/' + activeTopic.id} navigate={navigate}>{activeTopic.title}</PageLink></h2>
+            <p className="focus-cue">Active Topic</p>
+            <h2>{activeTopic.title}</h2>
             {activeTopic.nextTask && (
               <TaskLink topicId={activeTopic.id} task={activeTopic.nextTask} navigate={navigate} next />
             )}
+            <PageLink className="button" href={'/topics/' + activeTopic.id} navigate={navigate}>Open Topic <span aria-hidden="true">›</span></PageLink>
           </>
         ) : <p className="muted">No Active Topic.</p>}
       </section>

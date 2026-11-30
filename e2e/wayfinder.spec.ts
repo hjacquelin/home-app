@@ -22,6 +22,7 @@ test('reopens a Wayfinder map and ticket from the source Capture on a mobile vie
     });
     const { id } = await saved.json();
     await page.goto(url + '/topics/' + id);
+    await page.getByText('Capture actions', { exact: true }).click();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
     await expect(page.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const { id: runId, agentId } = paseo.launches[0];

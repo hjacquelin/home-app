@@ -11,6 +11,7 @@ test('adds tasks with either owner and sees them open after reopening the Thread
     { text: 'Measure the hinge', owner: 'You' },
     { text: 'Compare replacement hinges', owner: 'AI' },
   ]) {
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Add a task' }).click();
     await page.getByRole('textbox', { name: 'Task description' }).fill(task.text);
     await page.getByLabel('Task owner').selectOption({ label: task.owner });

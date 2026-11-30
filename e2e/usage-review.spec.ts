@@ -9,6 +9,7 @@ test('review recent usage, preview what AI sees, and choose a follow-up task', a
   const topicUrl = page.url();
   await page.reload();
   await expect(page.getByText('Measure the back gate.')).toBeVisible();
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a reflection' }).click();
   await page.getByRole('textbox').fill('I forgot where I put the tape measure.');
   await page.getByRole('button', { name: 'Save reflection' }).click();

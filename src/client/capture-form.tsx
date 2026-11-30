@@ -35,7 +35,7 @@ export function CaptureForm({ onSaved, topicId, onCancel }: {
   return (
     <>
       <h1>{topicId ? 'Add a related Capture' : 'New Capture'}</h1>
-      <form onSubmit={submit}>
+      <form className="capture-form" onSubmit={submit}>
         <label htmlFor="thought">Your thought</label>
         <textarea
           id="thought"

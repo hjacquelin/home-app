@@ -8,17 +8,23 @@ test('renames a Topic and keeps the original wording alongside a related Capture
   await page.getByRole('textbox', { name: 'Your thought' }).fill(original);
   await page.getByRole('button', { name: 'Save Capture' }).click();
 
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Rename', exact: true }).click();
   await page.getByRole('textbox', { name: 'Topic name' }).fill('The garden gate');
   await page.getByRole('button', { name: 'Save name' }).click();
   await expect(page.getByRole('heading', { name: 'The garden gate' })).toBeVisible();
 
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a related Capture' }).click();
   await page.getByRole('textbox', { name: 'Your thought' }).fill('The moss is on the north side.');
   await page.getByRole('button', { name: 'Save Capture' }).click();
   await expect(page.getByRole('region', { name: 'Thread' }).getByRole('listitem')).toHaveCount(2);
 
-  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('link', { name: 'New Capture' })).toHaveAttribute('href', '/capture');
+  await expect(page.getByRole('link', { name: 'New Capture' })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveCount(1);
+  await header.getByRole('link', { name: 'Home', exact: true }).click();
   await page.getByRole('link', { name: 'Captures' }).click();
   await page.getByRole('link', { name: /The garden gate/ }).click();
   const thread = page.getByRole('region', { name: 'Thread' });
@@ -31,11 +37,13 @@ test('reopens a Reflection and Takeaway in the Thread without creating follow-up
   await page.getByRole('textbox', { name: 'Your thought' }).fill('Look at the garden gate after rain.');
   await page.getByRole('button', { name: 'Save Capture' }).click();
 
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a reflection' }).click();
   await page.getByRole('textbox', { name: 'Your reflection' }).fill('I only notice the moss when the gate is wet.');
   await page.getByRole('button', { name: 'Save reflection' }).click();
   await expect(page.getByRole('status')).toHaveText('Reflection saved.');
 
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Save a takeaway' }).click();
   await page.getByRole('textbox', { name: 'Your takeaway' }).fill('Return in different weather.');
   await page.getByRole('button', { name: 'Save takeaway' }).click();
@@ -64,6 +72,7 @@ test('gets a resume summary before the timeline and can leave after reading', as
   await reopen();
   const summary = page.getByRole('region', { name: 'Resume summary' });
   await expect(summary).toContainText('No additions yet.');
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a reflection' }).click();
   await page.getByRole('textbox', { name: 'Your reflection' }).fill('Only one stem survived the frost.');
   await page.getByRole('button', { name: 'Save reflection' }).click();
@@ -89,6 +98,7 @@ test('discovers an Archived Topic and reads its Thread before restoring it', asy
   await page.getByRole('button', { name: 'Save Capture' }).click();
   await expect(page).toHaveURL(/\/topics\//);
   const topicUrl = page.url();
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
@@ -102,8 +112,10 @@ test('discovers an Archived Topic and reads its Thread before restoring it', asy
   await expect(page).toHaveURL(topicUrl);
   await page.reload();
   await expect(page.getByRole('region', { name: 'Thread' })).toContainText(wording);
-  await expect(page.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await page.getByText('Capture actions', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Think it through with AI' })).toBeDisabled();
+  await page.getByText('More', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Rename' })).toBeDisabled();
 
   await page.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByRole('button', { name: 'Rename' })).toBeEnabled();
@@ -123,6 +135,7 @@ test('requires confirmation to permanently delete an Archived Topic', async ({ p
   const topicUrl = page.url();
   const remove = page.getByRole('button', { name: 'Delete permanently' });
   await expect(remove).toHaveCount(0);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
 
   const dismissed = page.waitForEvent('dialog').then(async dialog => {
@@ -165,6 +178,7 @@ test('shows pending Paseo cleanup after permanently deleting a Topic', async ({ 
   const archiveWorkspace = paseo.archiveWorkspace.bind(paseo);
   paseo.archiveWorkspace = async () => { throw new Error('Paseo is offline'); };
   await page.goto(url);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Delete permanently' }).click();

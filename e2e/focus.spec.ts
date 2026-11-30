@@ -20,20 +20,24 @@ test('chooses one Active Topic from its Thread, reopens it from Home, switches a
   const home = () => page.getByRole('link', { name: 'Home', exact: true }).click();
 
   await page.goto(gate);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
   await home();
   await page.reload();
-  await active.getByRole('link', { name: 'Garden gate' }).click();
+  await expect(active.getByRole('heading')).toHaveText('Garden gate');
+  await active.getByRole('link', { name: 'Open Topic' }).click();
   await expect(page.getByRole('region', { name: 'Thread' })).toContainText('Check how the gate fits after rain.');
 
   await page.goto(path);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
   await home();
-  await expect(active.getByRole('link')).toHaveText('Garden path');
+  await expect(active.getByRole('heading')).toHaveText('Garden path');
 
-  await active.getByRole('link', { name: 'Garden path' }).click();
+  await active.getByRole('link', { name: 'Open Topic' }).click();
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Clear Active' }).click();
   await expect(page.getByRole('button', { name: 'Make Active' })).toBeVisible();
   await home();
@@ -61,6 +65,7 @@ test('opens the Active Topic’s first open task and groups other unfinished wor
   expect((await page.request.post('/api' + gate + '/tasks/' + completed + '/complete')).ok()).toBe(true);
 
   await page.goto(gate);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
   await page.getByRole('link', { name: 'Home', exact: true }).click();

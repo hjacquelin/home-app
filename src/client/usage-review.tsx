@@ -177,7 +177,6 @@ export function UsageReviewScreen({ navigate }: { navigate: Navigate }) {
       )}
       {!activity && !error && <p role="status">Loading activity…</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions"><PageLink href="/home" navigate={navigate} className="button">Home</PageLink></div>
     </>
   );
 }

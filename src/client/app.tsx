@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
+import { ActionMenu } from './action-menu.tsx';
 import { ActiveTopicControl } from './active-topic-control.tsx';
 import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getPendingWorkspaceCleanup, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
 import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
@@ -29,9 +30,9 @@ function HomeScreen({ navigate }: { navigate: Navigate }) {
       <section className="library" aria-labelledby="library-heading">
         <h2 id="library-heading">Library</h2>
         <div className="library-links">
-          <PageLink href="/library" navigate={navigate} className="button preview">Captures</PageLink>
-          <PageLink href="/library/initiatives" navigate={navigate} className="button preview">Initiatives</PageLink>
-          <PageLink href="/library/archived" navigate={navigate} className="button preview">Archived</PageLink>
+          <PageLink href="/library" navigate={navigate} className="library-tile">Captures <span aria-hidden="true">›</span></PageLink>
+          <PageLink href="/library/initiatives" navigate={navigate} className="library-tile">Initiatives <span aria-hidden="true">›</span></PageLink>
+          <PageLink href="/library/archived" navigate={navigate} className="library-tile">Archived <span aria-hidden="true">›</span></PageLink>
         </div>
       </section>
       <div className="actions"><PageLink href="/usage-review" navigate={navigate} className="button">Review usage</PageLink></div>
@@ -95,7 +96,7 @@ function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'ca
       {!failed && !previews && <p role="status">Loading {heading}…</p>}
       {previews?.length === 0 && <p className="muted">{section === 'archived' ? 'No Archived Topics.' : `No ${heading} yet.`}</p>}
       {previews && previews.length > 0 && (
-        <ul className="previews">
+        <ul className="previews library-results">
           {previews.map(preview => (
             <li key={preview.topicId}>
               <PageLink
@@ -104,15 +105,12 @@ function LibraryScreen({ navigate, section }: { navigate: Navigate; section: 'ca
                 navigate={navigate}
               >
                 {preview.title && <strong>{preview.title}</strong>}
-                <span className="wording">{preview.preview}</span>
+                <span className="wording muted">{preview.preview}</span>
               </PageLink>
             </li>
           ))}
         </ul>
       )}
-      <div className="actions">
-        <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
-      </div>
     </>
   );
 }
@@ -130,6 +128,7 @@ function TopicScreen({
   const [previousVisit, setPreviousVisit] = useState(savedTopic?.lastRevisitedAt ?? null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<TopicEdit | 'capture' | 'link-spec' | { captureId: string } | { thinkingCaptureId: string } | { taskId: string } | null>(null);
+  const addSheet = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState(savedTopic ? 'Capture saved.' : '');
   const [completingTask, setCompletingTask] = useState<string | null>(null);
   const [completionFailed, setCompletionFailed] = useState(false);
@@ -300,12 +299,24 @@ function TopicScreen({
     return <TopicEditForm topic={topic} edit={editing} onSaved={finish} onCancel={cancel} />;
   }
 
+  function addToTopic(edit: 'reflection' | 'takeaway' | 'capture' | 'task') {
+    addSheet.current?.close();
+    setEditing(edit);
+  }
+
   return (
-    <>
+    <div className={topic && !archived ? 'topic-with-add' : undefined}>
       {notice && <p className="notice" role="status">{notice}</p>}
       <div className="topic-heading">
         <h1>{topic?.title ?? 'Capture'}</h1>
-        {topic && <button type="button" disabled={busy || archived} onClick={() => setEditing('rename')}>Rename</button>}
+        {topic && (
+          <ActionMenu label="More" className="topic-more">
+            <button type="button" disabled={busy || archived} onClick={() => setEditing('rename')}>Rename</button>
+            {!archived && <ActiveTopicControl topicId={topic.id} />}
+            <button type="button" disabled={busy} onClick={changeArchive}>{archived ? 'Restore' : 'Archive'}</button>
+            {archived && <button type="button" disabled={busy || Boolean(topic.deletionBlocker)} onClick={removeTopic}>Delete permanently</button>}
+          </ActionMenu>
+        )}
       </div>
       {failed && <p className="error" role="alert">Home couldn’t load this Topic.</p>}
       {!failed && !topic && <p role="status">Loading Topic…</p>}
@@ -336,27 +347,32 @@ function TopicScreen({
       {topic?.thread.some(entry => entry.kind === 'task' && entry.ticketDraft && entry.status === 'open') && (
         <p>Review and approve the ticket proposal in its Paseo session.</p>
       )}
-      <div className="actions">
-        {topic && (
-          <>
-            <button type="button" disabled={busy || archived} onClick={() => setEditing('reflection')}>Add a reflection</button>
-            <button type="button" disabled={busy || archived} onClick={() => setEditing('takeaway')}>Save a takeaway</button>
-            <button type="button" disabled={busy || archived} onClick={() => setEditing('capture')}>Add a related Capture</button>
-            <button type="button" disabled={busy || archived} onClick={() => setEditing('task')}>Add a task</button>
-            {topic.initiative && (
-              <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy || archived} approving={approvingSpec} onApproving={setApprovingSpec}
-                onDraft={() => startDraft()} draftStarted={topic.thread.some(entry => entry.kind === 'task' && entry.ticketDraft)}
-                onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
-            )}
-            {!archived && <ActiveTopicControl topicId={topic.id} />}
-            <button type="button" disabled={busy} onClick={changeArchive}>{archived ? 'Restore' : 'Archive'}</button>
-            {archived && <button type="button" disabled={busy || Boolean(topic.deletionBlocker)} onClick={removeTopic}>Delete permanently</button>}
-          </>
-        )}
-        <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>
-        <PageLink href="/capture" navigate={navigate} className="button primary">New Capture</PageLink>
-      </div>
-    </>
+      {topic?.initiative && (
+        <div className="actions">
+          <InitiativeSpecAction topicId={id} spec={topic.initiative.spec} disabled={busy || archived} approving={approvingSpec} onApproving={setApprovingSpec}
+            onDraft={() => startDraft()} draftStarted={topic.thread.some(entry => entry.kind === 'task' && entry.ticketDraft)}
+            onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
+        </div>
+      )}
+      {topic && !archived && (
+        <>
+          <div className="topic-add">
+            <button type="button" className="primary" disabled={busy} aria-haspopup="dialog"
+              aria-label="Add to Topic" onClick={() => addSheet.current?.showModal()}>+ Add</button>
+          </div>
+          <dialog ref={addSheet} className="action-sheet" aria-labelledby="add-to-topic-title">
+            <h2 id="add-to-topic-title">Add to Topic</h2>
+            <div className="action-list">
+              <button type="button" disabled={busy} aria-label="Add a reflection" onClick={() => addToTopic('reflection')}>Reflection</button>
+              <button type="button" disabled={busy} aria-label="Save a takeaway" onClick={() => addToTopic('takeaway')}>Takeaway</button>
+              <button type="button" disabled={busy} aria-label="Add a related Capture" onClick={() => addToTopic('capture')}>Related Capture</button>
+              <button type="button" disabled={busy} aria-label="Add a task" onClick={() => addToTopic('task')}>Task</button>
+            </div>
+            <button type="button" onClick={() => addSheet.current?.close()}>Cancel</button>
+          </dialog>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -407,10 +423,10 @@ export function App() {
   return (
     <>
       <header>
-        <strong>Home</strong>
-        {capture && <PageLink href="/home" navigate={navigate} className="button">Home</PageLink>}
-        {!capture && !topicId && (
-          <PageLink href="/capture" navigate={navigate} className="button">New Capture</PageLink>
+        <PageLink href="/home" navigate={navigate} className="home-link"
+          aria-current={location.path === '/home' || location.path === '/' ? 'page' : undefined}>Home</PageLink>
+        {!capture && (
+          <PageLink href="/capture" navigate={navigate} className="button primary">New Capture</PageLink>
         )}
       </header>
       <main>{screen}</main>

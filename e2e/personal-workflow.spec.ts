@@ -46,9 +46,11 @@ test('finds the personal workflow exploration and implementation from Home after
     await page.goto(url + '/capture');
     await page.getByRole('textbox', { name: 'Your thought' }).fill(captureText);
     await page.getByRole('button', { name: 'Save Capture' }).click();
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Add a reflection' }).click();
     await page.getByRole('textbox', { name: 'Your reflection' }).fill('A short cue would help me find this again.');
     await page.getByRole('button', { name: 'Save reflection' }).click();
+    await page.getByText('Capture actions', { exact: true }).click();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
     await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const exploration = paseo.launches[0];
@@ -62,14 +64,17 @@ test('finds the personal workflow exploration and implementation from Home after
     await expect(page.getByRole('heading', { name: specTitle })).toBeVisible();
     await page.getByRole('link', { name: 'Source Capture' }).click();
 
+    await page.getByText('Capture actions', { exact: true }).click();
     await page.getByRole('button', { name: 'Start an Initiative' }).click();
     await page.getByRole('textbox', { name: 'Initiative name' }).fill(initiativeTitle);
     await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Build Capture and ways back to unfinished work.');
     await page.getByRole('textbox', { name: 'Spec reference' }).fill(specReference);
     await page.getByRole('button', { name: 'Start Initiative' }).click();
     await page.getByRole('button', { name: 'Approve Spec' }).click();
+    await page.getByText('More', { exact: true }).click();
     await page.getByRole('button', { name: 'Make Active' }).click();
     await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
+    await page.getByText('More', { exact: true }).click();
     await page.getByRole('button', { name: 'Draft implementation tickets' }).click();
     await page.getByRole('button', { name: 'Run with AI' }).click();
     await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
@@ -90,6 +95,7 @@ test('finds the personal workflow exploration and implementation from Home after
     });
     await expect(thread.getByRole('link', { name: ticket })).toBeVisible();
     archive('backup', livePath, backupPath);
+    await page.getByText('More', { exact: true }).click();
     await page.getByRole('button', { name: 'Clear Active' }).click();
     await expect(page.getByRole('button', { name: 'Make Active' })).toBeVisible();
   } finally {
@@ -102,7 +108,7 @@ test('finds the personal workflow exploration and implementation from Home after
   try {
     const url = await restored.listen({ host: '127.0.0.1', port: 0 });
     await page.goto(url + '/home');
-    await expect(page.getByRole('region', { name: 'Active Topic' }).getByRole('link', { name: initiativeTitle })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Active Topic' }).getByRole('heading', { name: initiativeTitle })).toBeVisible();
     await expect(page.getByRole('link', { name: /Draft implementation tickets/ })).toBeVisible();
     await page.getByRole('link', { name: 'Captures', exact: true }).click();
     await page.getByRole('link', { name: /picking thoughts back up/ }).click();

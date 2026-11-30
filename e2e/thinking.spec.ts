@@ -11,7 +11,11 @@ test('starts thinking from a Capture and approves a proposed AI task without run
   });
   const { id } = await saved.json();
   await page.goto('/topics/' + id);
-  await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  const captureActions = page.getByText('Capture actions', { exact: true });
+  const think = page.getByRole('button', { name: 'Think it through with AI' });
+  await expect(think).toBeHidden();
+  await captureActions.click();
+  await think.click();
   await expect(paseo.launches).toHaveLength(0);
   await page.getByLabel('The outside hardware is brass.').check();
   await page.getByRole('button', { name: 'Start thinking with AI' }).click();
@@ -44,7 +48,10 @@ test('hides Archived Topics from new context choices and explains a stale select
   const contextUrl = '/api/topics/' + context.id;
 
   await page.goto('/topics/' + current.id);
-  const openPicker = () => page.getByRole('button', { name: 'Think it through with AI' }).click();
+  async function openPicker() {
+    await page.getByText('Capture actions', { exact: true }).click();
+    await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  }
   const contextChoice = page.getByRole('checkbox', { name: 'Use the brass hinge.' });
   await openPicker();
   await contextChoice.check();

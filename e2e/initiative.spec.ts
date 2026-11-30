@@ -5,13 +5,16 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await page.goto('/capture');
   await page.getByRole('textbox', { name: 'Your thought' }).fill('The gate hinge sticks after rain.');
   await page.getByRole('button', { name: 'Save Capture' }).click();
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a reflection' }).click();
   await page.getByRole('textbox', { name: 'Your reflection' }).fill('It sticks only when the wood swells.');
   await page.getByRole('button', { name: 'Save reflection' }).click();
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Save a takeaway' }).click();
   await page.getByRole('textbox', { name: 'Your takeaway' }).fill('Leave room for wet weather.');
   await page.getByRole('button', { name: 'Save takeaway' }).click();
 
+  await page.getByText('Capture actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Start an Initiative' }).click();
   await page.getByRole('textbox', { name: 'Initiative name' }).fill('Repair the gate');
   await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Replace the hinge and leave room for rain.');
@@ -24,9 +27,12 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await thread.getByRole('link', { name: 'Source Capture' }).click();
   await expect(thread).toContainText('It sticks only when the wood swells.');
   await expect(thread).toContainText('Leave room for wet weather.');
+  await thread.getByRole('listitem').filter({ hasText: 'The gate hinge sticks after rain.' })
+    .getByText('Capture actions', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeDisabled();
   await thread.getByRole('link', { name: 'Repair the gate' }).click();
 
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Add a task' }).click();
   await page.getByRole('textbox', { name: 'Task description' }).fill('Measure the hinge.');
   await page.getByRole('button', { name: 'Save task' }).click();
@@ -41,6 +47,7 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await page.reload();
   await expect(page.getByRole('button', { name: 'Draft implementation tickets' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve Spec' })).toHaveCount(0);
+  await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Make Active' }).click();
   await expect(page.getByRole('button', { name: 'Clear Active' })).toBeVisible();
   await page.getByRole('button', { name: 'Draft implementation tickets' }).click();
@@ -53,7 +60,8 @@ test('reopens the source and Initiative in both directions and gates drafting on
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   const active = page.getByRole('region', { name: 'Active Topic' });
-  await expect(active.getByRole('link', { name: 'Repair the gate' })).toBeVisible();
+  await expect(active.getByRole('heading', { name: 'Repair the gate' })).toBeVisible();
+  await expect(active.getByRole('link', { name: 'Open Topic' })).toBeVisible();
   await expect(active.getByRole('link', { name: /Measure the hinge/ })).toBeVisible();
   await page.getByRole('link', { name: 'Initiatives' }).click();
   await expect(page.getByRole('link', { name: /Repair the gate/ })).toContainText('Replace the hinge and leave room for rain.');
