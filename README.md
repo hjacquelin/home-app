@@ -53,6 +53,8 @@ Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the 
 
 ## Draft Initiative tickets
 
+The [ticket drafting ADR](docs/adr/0003-isolate-paseo-ticket-drafting.md) records why Home uses a separate Paseo host for this workflow.
+
 Ticket drafting uses a separate Paseo host. The regular Home daemon can still run ordinary AI tasks. Codex's read-only settings apply to the provider process. Enforce the boundary on the draft host as well, since daemon tools can have their own write access. Use a container, VM, or separate account with an isolated checkout. Keep the real tracker, Home database, and tracker credentials out of its write reach. Disable Paseo delegation, plugin tools, and external tracker tools on the draft host, and prevent the drafting process from calling Home or controlling either Paseo daemon. Verify those restrictions after a session resumes. [Paseo provider options](https://paseo.sh/docs/sdk/provider-options)
 
 Pair the draft host with your Paseo client and connect Home to it over a private, trusted connection. Set `HOME_PASEO_DRAFT_ENDPOINT` to its WebSocket URL, `HOME_PASEO_DRAFT_HOST_ID` to its server ID, and `HOME_PASEO_DRAFT_PROJECTS` to a JSON object that maps each real repository path to its isolated checkout. For a password-protected daemon, supply its password to Home through `HOME_PASEO_DRAFT_PASSWORD`. If the host serves its own Paseo web UI, set `HOME_PASEO_DRAFT_BROWSER_ORIGIN` to its HTTP or HTTPS origin for browser session links. Keep the approved Spec and tracker instructions readable in the isolated checkout. An optional `projectId` selects the corresponding project on the draft host.
