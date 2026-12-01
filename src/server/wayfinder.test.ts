@@ -2,9 +2,44 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test } from 'vitest';
+import Fastify from 'fastify';
+import { expect, test, vi } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
+import { registerWayfinder } from './wayfinder.ts';
+import { WorkflowStore } from './workflow-store.ts';
+
+test('Wayfinder does not launch when shutdown removes its newly registered observer', async () => {
+  const tracker = mkdtempSync(join(tmpdir(), 'home-wayfinder-'));
+  const app = Fastify();
+  const store = new WorkflowStore(':memory:');
+  const paseo = new FakePaseo();
+  const now = () => new Date();
+  const stop = registerWayfinder(app, store, now, value => typeof value === 'string', { paseo, repository: tracker });
+  const unsubscribe = vi.fn();
+  vi.spyOn(paseo, 'observe').mockImplementation(() => {
+    // Let Wayfinder register the observer before starting shutdown.
+    queueMicrotask(() => queueMicrotask(() => { void stop(); }));
+    return Promise.resolve(unsubscribe);
+  });
+  try {
+    const saved = store.saveCapture('Explore', randomUUID(), now().toISOString());
+    if (saved.status === 'conflict') throw new Error('Could not create the Capture');
+    const { topic } = saved;
+    const response = await app.inject({
+      method: 'POST', url: '/api/topics/' + topic.id + '/captures/' + topic.captures[0].id + '/wayfinder',
+      payload: { requestId: randomUUID() },
+    });
+    expect(response.statusCode).toBe(202);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(paseo.launches).toHaveLength(0);
+  } finally {
+    await stop();
+    await app.close();
+    store.close();
+    rmSync(tracker, { recursive: true, force: true });
+  }
+});
 
 test('a Capture reopens the exact Wayfinder map and its child after delivery while Home is closed', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'home-wayfinder-'));

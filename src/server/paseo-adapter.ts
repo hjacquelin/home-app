@@ -34,6 +34,10 @@ export interface SessionAddress extends WorkspaceAddress {
   agentId: string;
 }
 
+export function sameSession(intent: SessionAddress, address: SessionAddress | null): boolean {
+  return address?.hostId === intent.hostId && address.agentId === intent.agentId && address.workspaceId === intent.workspaceId;
+}
+
 export interface TurnEnded {
   status: 'turn-ended';
   agentId: string;

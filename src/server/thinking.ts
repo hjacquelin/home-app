@@ -3,7 +3,7 @@ import { topicWriteGuard } from './topic-write-guard.ts';
 import type { FastifyInstance } from 'fastify';
 import { thinkingResult } from '../domain/thinking.ts';
 import type { AiOptions } from './ai-runs.ts';
-import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
+import { sameSession, type LaunchIntent, type RunObservation, type WorkspaceIntent } from './paseo-adapter.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerThinking(
@@ -65,7 +65,7 @@ export function registerThinking(
 
   async function dispatch(launch: LaunchIntent, paseo: AiOptions['paseo']) {
     const address = await paseo.launch(launch);
-    if (address.hostId !== launch.hostId || address.workspaceId !== launch.workspaceId || address.agentId !== launch.agentId) {
+    if (!sameSession(launch, address)) {
       throw new Error('Paseo returned a different session.');
     }
     thinking.confirmSession(launch.id);

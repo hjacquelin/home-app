@@ -1,7 +1,7 @@
 import { rejectArchivedTopic, topicWriteGuard } from './topic-write-guard.ts';
 import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
-import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
+import { sameSession, type LaunchIntent, type RunObservation, type WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
 import { sameCheckout, trackerCheckout, trackerChild, trackerMap, trackerSpec, type TrackerCheckout } from './wayfinder-tracker.ts';
 import type { WorkflowStore } from './workflow-store.ts';
@@ -104,7 +104,7 @@ export function registerWayfinder(
       return;
     }
     const address = await paseo.launch(launch);
-    if (address.hostId !== launch.hostId || address.agentId !== launch.agentId || address.workspaceId !== launch.workspaceId) {
+    if (!sameSession(launch, address)) {
       throw new Error('Paseo returned a different session.');
     }
     runs.confirm(run.id);
@@ -132,7 +132,7 @@ export function registerWayfinder(
         if (!run.confirmed) await provision(run, launch, paseo);
         if (stopping) return;
         if (!observers.has(run.id) && !await subscribe(launch, paseo)) return;
-        if (!run.confirmed) await dispatch(run, launch, paseo);
+        if (!stopping && !run.confirmed) await dispatch(run, launch, paseo);
       } catch (error) {
         if (stopping) return;
         runs.status(run.id, 'launch-uncertain');

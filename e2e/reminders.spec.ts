@@ -47,3 +47,39 @@ test('enables reminders after Chrome grants permission and can opt out', async (
   await expect(enable).toBeVisible();
   expect(saved).toBeNull();
 });
+
+for (const { name, key, savedEndpoint } of [
+  { name: 'reuses a matching key', key: [1, 2, 3], savedEndpoint: 'https://push.example/existing' },
+  { name: 'replaces a different key of the same length', key: [1, 2, 4], savedEndpoint: 'https://push.example/replacement' },
+]) {
+  test(name, async ({ context, page }) => {
+    await context.grantPermissions(['notifications']);
+    await page.route('**/api/reminders', async route => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ json: { publicKey: 'AQID', enabled: false } });
+      } else {
+        await route.fulfill({ status: 204 });
+      }
+    });
+    await page.addInitScript(existingKey => {
+      let subscribed = true;
+      const existing = {
+        endpoint: 'https://push.example/existing',
+        options: { applicationServerKey: Uint8Array.from(existingKey).buffer },
+        unsubscribe: async () => { subscribed = false; return true; },
+      } as PushSubscription;
+      PushManager.prototype.getSubscription = async () => subscribed ? existing : null;
+      PushManager.prototype.subscribe = async () => {
+        if (subscribed) throw new Error('Existing subscription must be removed first');
+        return { endpoint: 'https://push.example/replacement' } as PushSubscription;
+      };
+      Notification.requestPermission = async () => Notification.permission;
+    }, key);
+
+    await page.goto('/');
+    const saved = page.waitForRequest(request => request.url().endsWith('/api/reminders') && request.method() === 'PUT');
+    await page.getByRole('button', { name: 'Enable reminders' }).click();
+    expect((await saved).postDataJSON()).toEqual({ endpoint: savedEndpoint });
+    await expect(page.getByRole('button', { name: 'Disable reminders' })).toBeVisible();
+  });
+}

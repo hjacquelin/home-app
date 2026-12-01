@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { reviewResult, type ReviewContext, type ReviewSelection } from '../domain/usage-review.ts';
+import { reviewResult, type ReviewSelection } from '../domain/usage-review.ts';
 import type { AiOptions } from './ai-runs.ts';
-import type { LaunchIntent, WorkspaceIntent } from './paseo-adapter.ts';
+import { sameSession, type LaunchIntent, type WorkspaceIntent } from './paseo-adapter.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 type SelectionBody = { captureIds?: unknown; reflections?: unknown; takeaways?: unknown };
@@ -31,10 +31,10 @@ export function registerUsageReview(
 
     const context = JSON.stringify(material, null, 2);
     const revision = createHash('sha256').update(JSON.stringify([selection, context])).digest('hex');
-    return { context, revision };
+    return { preview: { context, revision }, captureIds: material.captures.map(capture => capture.id) };
   }
 
-  async function launchReview(config: AiOptions, requestId: string, context: string) {
+  async function launchReview(config: AiOptions, requestId: string, context: string, captureIds: Set<string>) {
     const { paseo } = config;
     const workspace: WorkspaceIntent = {
       topicId: requestId, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
@@ -49,7 +49,6 @@ export function registerUsageReview(
       taskId: requestId, task: 'Review Home usage', purpose: 'usage-review', agentId: randomUUID(),
       context, hostId, model,
     };
-    const captureIds = new Set((JSON.parse(context) as ReviewContext).captures.map(capture => capture.id));
     let ready = false;
     const unsubscribe = await paseo.observe(launch, observation => {
       if (observation.status === 'turn-succeeded') return;
@@ -76,7 +75,7 @@ export function registerUsageReview(
     if (ready) unsubscribe();
     else observers.set(requestId, unsubscribe);
     const address = await paseo.launch(launch);
-    if (address.hostId !== hostId || address.workspaceId !== launch.workspaceId || address.agentId !== launch.agentId) {
+    if (!sameSession(launch, address)) {
       throw new Error('Paseo returned a different session.');
     }
     store.session(requestId, hostId, launch.agentId);
@@ -89,7 +88,7 @@ export function registerUsageReview(
   });
 
   app.post<{ Body: SelectionBody }>('/api/usage-review/preview', (request, reply) =>
-    preview(request.body) ?? reply.code(400).send({ message: 'Choose valid Captures to preview.' }));
+    preview(request.body)?.preview ?? reply.code(400).send({ message: 'Choose valid Captures to preview.' }));
 
   app.post<{ Body: SelectionBody & { requestId?: unknown; revision?: unknown } }>(
     '/api/usage-review/runs', async (request, reply) => {
@@ -105,17 +104,18 @@ export function registerUsageReview(
           : reply.code(503).send({ message: 'Paseo is not configured.' });
       }
       const confirmed = preview(request.body);
-      if (!confirmed || confirmed.revision !== revision) {
+      if (!confirmed || confirmed.preview.revision !== revision) {
         return reply.code(409).send({ message: 'Preview the current selection before sending.' });
       }
-      if (!store.start(requestId, revision, confirmed.context)) {
+      const { context } = confirmed.preview;
+      if (!store.start(requestId, revision, context)) {
         if (store.revision(requestId) === revision) return reply.code(202).send({ id: requestId });
         return reply.code(409).send({ message: 'This request already sent a different preview.' });
       }
 
       launching.add(requestId);
       try {
-        await launchReview(config, requestId, confirmed.context);
+        await launchReview(config, requestId, context, new Set(confirmed.captureIds));
       } catch (error) {
         request.log.warn({ err: error, runId: requestId }, 'Home could not confirm the usage review launch');
         store.status(requestId, 'unfinished');

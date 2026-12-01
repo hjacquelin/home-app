@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import type { PaseoBrowserOrigin } from '../domain/ai.ts';
 import { reportText } from '../domain/report.ts';
 import type { RecoverableRun } from './ai-store.ts';
-import type { LaunchIntent, PaseoAdapter, RunObservation, SessionAddress, WorkspaceIntent } from './paseo-adapter.ts';
+import { sameSession, type LaunchIntent, type PaseoAdapter, type RunObservation, type WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
 import { localImplementationTracker, localTicket, publishTickets, ticketApprovalCommand, ticketProposal } from './ticket-drafting.ts';
 import type { WorkflowStore } from './workflow-store.ts';
@@ -36,10 +36,6 @@ async function draftHostError(config: AiOptions, draft: PaseoAdapter): Promise<s
   } catch {
     return 'Home could not verify both Paseo hosts. Check the host connections and retry.';
   }
-}
-
-function sameSession(intent: LaunchIntent, address: SessionAddress | null): boolean {
-  return address?.hostId === intent.hostId && address.agentId === intent.agentId && address.workspaceId === intent.workspaceId;
 }
 
 export function registerAiRuns(
