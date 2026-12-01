@@ -47,9 +47,20 @@ test('thinking can start with a focused question and only shares explicitly sele
     expect(run.context).toContain('The hallway.');
     expect(run.context).toContain('The entryway gets dark at night.');
     expect(run.context).not.toContain('Private unrelated idea.');
+    const topicUrl = '/api/topics/' + topic.id;
+    for (const finalMessage of [null, JSON.stringify({
+      version: 1, runId: run.id, kind: 'plan', text: 'a'.repeat(24_000),
+    })]) {
+      paseo.emit(run.agentId, {
+        agentId: run.agentId, status: 'turn-ended', outcome: 'completed', turnId: randomUUID(), finalMessage,
+      });
+      expect((await app.inject(topicUrl)).json<Topic>().thinking).toMatchObject([
+        { status: 'awaiting-reply', result: null },
+      ]);
+    }
     result(paseo, { kind: 'question', text: 'What would you like to change about the hallway?' }, 'question');
 
-    const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+    const reopened = (await app.inject(topicUrl)).json<Topic>();
     expect(reopened.thinking?.[0].result).toEqual({ kind: 'question', text: 'What would you like to change about the hallway?' });
     expect(reopened.thread.map(entry => entry.kind)).toEqual(['original-capture']);
     const decision = await app.inject({
