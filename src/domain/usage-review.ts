@@ -53,6 +53,17 @@ export interface UsageReview {
   archivedTaskIds: string[];
 }
 
+function validResultHeader(result: Record<string, unknown>, runId: string): result is {
+  themes: string;
+  friction: string;
+  tasks: unknown[];
+} {
+  const { kind, version, runId: id, themes, friction, tasks } = result;
+  return kind === 'usage-review' && version === 1 && id === runId
+    && typeof themes === 'string' && !!themes.trim() && typeof friction === 'string' && !!friction.trim()
+    && Array.isArray(tasks) && tasks.length <= 10;
+}
+
 export function reviewResult(message: string | null, runId: string, captureIds: ReadonlySet<string>): Omit<ReviewResult, 'tasks'> & {
   tasks: Omit<ReviewProposal, 'id'>[];
 } | null {
@@ -64,15 +75,15 @@ export function reviewResult(message: string | null, runId: string, captureIds: 
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  const { kind, version, runId: id, themes, friction, tasks } = parsed as Record<string, unknown>;
-  if (kind !== 'usage-review' || version !== 1 || id !== runId
-      || typeof themes !== 'string' || !themes.trim() || typeof friction !== 'string' || !friction.trim()
-      || !Array.isArray(tasks) || tasks.length > 10) return null;
+  const result = parsed as Record<string, unknown>;
+  if (!validResultHeader(result, runId)) return null;
+  const { themes, friction, tasks } = result;
   const proposals: Omit<ReviewProposal, 'id'>[] = [];
   for (const task of tasks) {
-    if (!task || typeof task.captureId !== 'string' || !captureIds.has(task.captureId)
-        || typeof task.text !== 'string' || !task.text.trim() || task.text.length > 1_000) return null;
-    proposals.push({ captureId: task.captureId, text: task.text.trim() });
+    const { captureId, text } = (task ?? {}) as Record<string, unknown>;
+    if (typeof captureId !== 'string' || !captureIds.has(captureId)
+        || typeof text !== 'string' || !text.trim() || text.length > 1_000) return null;
+    proposals.push({ captureId, text: text.trim() });
   }
   return { themes, friction, tasks: proposals };
 }

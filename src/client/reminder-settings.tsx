@@ -11,15 +11,17 @@ function decodeKey(publicKey: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 }
 
+function matchesKey(key: ArrayBuffer | null, expected: Uint8Array) {
+  return key && key.byteLength === expected.byteLength && new Uint8Array(key).every((byte, i) => byte === expected[i]);
+}
+
 async function subscribe(publicKey: string): Promise<PushSubscription> {
   await navigator.serviceWorker.register('/reminder-worker.js');
   const { pushManager } = await navigator.serviceWorker.ready;
   const applicationServerKey = decodeKey(publicKey);
   const existing = await pushManager.getSubscription();
   if (existing) {
-    const key = existing.options.applicationServerKey;
-    if (key && new Uint8Array(key).every((byte, i) => byte === applicationServerKey[i]) &&
-        key.byteLength === applicationServerKey.byteLength) return existing;
+    if (matchesKey(existing.options.applicationServerKey, applicationServerKey)) return existing;
 
     await existing.unsubscribe();
   }
@@ -32,6 +34,20 @@ async function unsubscribe() {
   const worker = await navigator.serviceWorker.getRegistration();
   const subscription = await worker?.pushManager.getSubscription();
   await subscription?.unsubscribe();
+}
+
+function remindersAvailable(settings: ReminderSettings) {
+  return settings.enabled || (settings.publicKey && supportsPush());
+}
+
+function ReminderButton({ enabled, busy, toggle }: { enabled: boolean; busy: boolean; toggle: () => void }) {
+  return (
+    <div className="actions">
+      <button type="button" disabled={busy} onClick={toggle}>
+        {enabled ? 'Disable reminders' : 'Enable reminders'}
+      </button>
+    </div>
+  );
 }
 
 export function ReminderControls() {
@@ -49,25 +65,31 @@ export function ReminderControls() {
     return () => controller.abort();
   }, []);
 
-  async function toggle() {
-    if (!settings || busy) return;
+  async function enable(publicKey: string | null) {
+    if (!publicKey) return;
+    if (await Notification.requestPermission() !== 'granted') {
+      setError('Allow notifications for Home in Chrome to enable reminders.');
+      return;
+    }
+    const subscription = await subscribe(publicKey);
+    await setReminderSubscription(subscription.endpoint);
+    setSettings({ publicKey, enabled: true });
+  }
+
+  async function disable(current: ReminderSettings) {
+    await setReminderSubscription(null);
+    setSettings({ ...current, enabled: false });
+    await unsubscribe().catch(() => setError('Reminders are off in Home. Chrome couldn’t remove its subscription.'));
+  }
+
+  async function toggle(settings: ReminderSettings) {
+    if (busy) return;
     setBusy(true);
     setError('');
 
     try {
-      if (settings.enabled) {
-        await setReminderSubscription(null);
-        setSettings({ ...settings, enabled: false });
-        await unsubscribe().catch(() => setError('Reminders are off in Home. Chrome couldn’t remove its subscription.'));
-      } else if (settings.publicKey) {
-        if (await Notification.requestPermission() !== 'granted') {
-          setError('Allow notifications for Home in Chrome to enable reminders.');
-          return;
-        }
-        const subscription = await subscribe(settings.publicKey);
-        await setReminderSubscription(subscription.endpoint);
-        setSettings({ ...settings, enabled: true });
-      }
+      if (settings.enabled) await disable(settings);
+      else await enable(settings.publicKey);
     } catch {
       setError('Home couldn’t update reminders. Try again.');
     } finally {
@@ -75,15 +97,10 @@ export function ReminderControls() {
     }
   }
 
-  const available = settings?.enabled || (settings?.publicKey && supportsPush());
   return (
     <>
-      {available && (
-        <div className="actions">
-          <button type="button" disabled={busy} onClick={() => { void toggle(); }}>
-            {settings?.enabled ? 'Disable reminders' : 'Enable reminders'}
-          </button>
-        </div>
+      {settings && remindersAvailable(settings) && (
+        <ReminderButton enabled={settings.enabled} busy={busy} toggle={() => { void toggle(settings); }} />
       )}
       {error && <p role="alert" className="error">{error}</p>}
     </>
