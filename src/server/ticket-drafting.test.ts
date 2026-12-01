@@ -39,8 +39,18 @@ test('Paseo transcript distinguishes a submitted approval from provider and assi
 test.each([true, false])('drafts approved tickets and archives only established workspaces on deletion (regular workspace: %s)', async regularWorkspace => {
   const repository = mkdtempSync(join(tmpdir(), 'home-ticket-test-'));
   const normalPaseo = new FakePaseo();
+  let hostChecks = 0;
+  let observed = Promise.withResolvers<void>();
   const paseo = new class extends FakePaseo {
-    override async hostId() { return 'isolated-host'; }
+    override async hostId() {
+      hostChecks++;
+      return 'isolated-host';
+    }
+    override async observe(...args: Parameters<FakePaseo['observe']>) {
+      const unsubscribe = await super.observe(...args);
+      observed.resolve();
+      return unsubscribe;
+    }
   }();
   const databasePath = join(repository, 'home.sqlite');
   const dedicated = join(repository, 'dedicated');
@@ -64,7 +74,10 @@ test.each([true, false])('drafts approved tickets and archives only established 
     ai.initiativeProjects[initiative.id] = { repository: dedicated, projectId: 'gate-project' };
     const base = '/api/topics/' + initiative.id;
     const run = () => app.inject({ method: 'POST', url: base + '/ticket-drafting/runs' });
-    expect((await run()).statusCode).toBe(409);
+    const unapproved = await run();
+    expect(unapproved.statusCode).toBe(409);
+    expect(unapproved.json()).toEqual({ message: 'Approve the linked Spec before drafting tickets.' });
+    expect(hostChecks).toBe(0);
     expect((await app.inject({ method: 'POST', url: base + '/spec/approve' })).statusCode).toBe(200);
     expect(paseo.launches).toHaveLength(0);
     expect((await run()).statusCode).toBe(202);
@@ -92,6 +105,15 @@ test.each([true, false])('drafts approved tickets and archives only established 
       .update(JSON.stringify([['01-repair.md', body]])).digest('hex');
 
     const tickets = [{ number: '01', slug: 'repair', markdown }];
+    const oversized = JSON.stringify({ version: 1, runId: launch.id, agentId: launch.agentId,
+      kind: 'ticket_proposal', tickets }).padStart(128_001);
+    paseo.emit(launch.agentId, {
+      status: 'turn-ended', agentId: launch.agentId, turnId: 'oversized', outcome: 'completed',
+      finalMessage: oversized,
+    });
+    finish('approve-oversized', { kind: 'acknowledgment' }, approve(markdown));
+    expect((await app.inject('/api/reports/pending')).json()).toEqual([]);
+    expect(existsSync(join(dedicated, reference))).toBe(false);
     for (const invalid of [
       [{ number: '01', slug: 'repair', markdown: markdown.replace('ready-for-agent', 'ready-for-human') }],
       [{ number: '01', slug: 'repair', markdown: markdown.replace('Blocked by: None', 'Blocked by: 02') }],
@@ -114,11 +136,13 @@ test.each([true, false])('drafts approved tickets and archives only established 
     await app.close();
     finish('approved', { kind: 'acknowledgment' }, approve(revised));
     writeFileSync(trackerInstructions, '# Temporarily unavailable');
+    observed = Promise.withResolvers<void>();
     app = createApp({ databasePath, ai });
     await app.ready();
+    await observed.promise;
     const database = new DatabaseSync(databasePath, { readOnly: true });
     try {
-      await expect.poll(() => database.prepare('SELECT approval_turn_id FROM ticket_proposals WHERE run_id = ?')
+      expect(database.prepare('SELECT approval_turn_id FROM ticket_proposals WHERE run_id = ?')
         .get(launch.id)?.approval_turn_id).toBe('approved');
     } finally {
       database.close();
@@ -156,7 +180,7 @@ test.each([true, false])('drafts approved tickets and archives only established 
     expect(existsSync(join(dedicated, reference))).toBe(true);
   } finally {
     await app.close();
-
+    rmSync(repository, { recursive: true, force: true });
   }
 });
 test('Home fails closed when the Paseo adapter cannot isolate ticket drafts', async () => {
@@ -213,6 +237,29 @@ function draftLifecycleFixture(draft: FakePaseo) {
     },
   };
 }
+
+test.each([
+  ['local pc', 'Ticket drafting requires a separate Paseo host.'],
+  [null, 'Home could not verify both Paseo hosts. Check the host connections and retry.'],
+])('drafting fails closed if host verification returns %s', async (host, message) => {
+  const draft = new class extends FakePaseo {
+    override async hostId() {
+      if (host === null) throw new Error('Host unavailable');
+      return host;
+    }
+  }();
+  const { app, startInitiative, close } = draftLifecycleFixture(draft);
+  try {
+    const url = await startInitiative();
+    const response = await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({ message });
+    expect(draft.workspaces).toEqual([]);
+    expect(draft.launches).toEqual([]);
+  } finally {
+    await close();
+  }
+});
 
 test('returns 404 when the Initiative is deleted during draft host verification', async () => {
   const checking = Promise.withResolvers<void>();

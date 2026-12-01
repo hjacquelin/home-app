@@ -34,12 +34,8 @@ export function localImplementationTracker(repository: string): TrackerCheckout 
 }
 
 export function ticketProposal(message: string | null, launch: LaunchIntent, checkout: TrackerCheckout): TicketProposal | null {
-  if (!message || message.length > 128_000) return null;
-  let result;
-  const payload = message.trim().replace(/^---[^\S\r\n]*\r?\n\s*/, '');
-  try { result = JSON.parse(payload); } catch { return null; }
-  if (result?.version !== 1 || result.runId !== launch.id || result.agentId !== launch.agentId ||
-      result.kind !== 'ticket_proposal' || !Array.isArray(result.tickets) || !result.tickets.length || result.tickets.length > 99) return null;
+  const result = proposalPayload(message, launch);
+  if (!result) return null;
   const tickets: DraftTicket[] = [];
   const slugs = new Set<string>();
   for (const [index, ticket] of result.tickets.entries()) {
@@ -48,23 +44,36 @@ export function ticketProposal(message: string | null, launch: LaunchIntent, che
         !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ticket.slug) || slugs.has(ticket.slug) ||
         typeof ticket.markdown !== 'string' || ticket.markdown.length > 24_000) return null;
     const markdown: string = ticket.markdown.replaceAll('\r\n', '\n');
-    const metadata = markdown.split(/^##\s/m, 1)[0];
-    const statuses = [...metadata.matchAll(/^\*{0,2}Status:\*{0,2} *(.+)$/gm)];
-    const dependencies = [...metadata.matchAll(/^\*{0,2}Blocked by:\*{0,2} *(.+)$/gm)];
-    if (!/^# [^\n]+\n/.test(markdown) || statuses.length !== 1 || statuses[0][1].trim() !== 'ready-for-agent' ||
-        dependencies.length !== 1) return null;
-    const blocking = dependencies[0][1].trim();
-    if (blocking !== 'None') {
-      const numbers = blocking.split(/, */);
-      if (new Set(numbers).size !== numbers.length || numbers.some(value =>
-        !/^[0-9]{2}$/.test(value) || Number(value) < 1 || Number(value) > index)) return null;
-    }
+    if (!validTicketMarkdown(markdown, index)) return null;
     slugs.add(ticket.slug);
     tickets.push({ filename: number + '-' + ticket.slug + '.md', markdown });
   }
   const proposal = { revision: proposalRevision(checkout, tickets), tickets };
   if (result.approvalCommand !== undefined && result.approvalCommand !== ticketApprovalCommand(proposal)) return null;
   return proposal;
+}
+
+function proposalPayload(message: string | null, launch: LaunchIntent) {
+  if (!message || message.length > 128_000) return null;
+  let result;
+  const payload = message.trim().replace(/^---[^\S\r\n]*\r?\n\s*/, '');
+  try { result = JSON.parse(payload); } catch { return null; }
+  if (result?.version !== 1 || result.runId !== launch.id || result.agentId !== launch.agentId ||
+      result.kind !== 'ticket_proposal' || !Array.isArray(result.tickets) || !result.tickets.length || result.tickets.length > 99) return null;
+  return { tickets: result.tickets, approvalCommand: result.approvalCommand as unknown };
+}
+
+function validTicketMarkdown(markdown: string, earlierTickets: number): boolean {
+  const metadata = markdown.split(/^##\s/m, 1)[0];
+  const statuses = [...metadata.matchAll(/^\*{0,2}Status:\*{0,2} *(.+)$/gm)];
+  const dependencies = [...metadata.matchAll(/^\*{0,2}Blocked by:\*{0,2} *(.+)$/gm)];
+  if (!/^# [^\n]+\n/.test(markdown) || statuses.length !== 1 || statuses[0][1].trim() !== 'ready-for-agent' ||
+      dependencies.length !== 1) return false;
+  const blocking = dependencies[0][1].trim();
+  if (blocking === 'None') return true;
+  const numbers = blocking.split(/, */);
+  return new Set(numbers).size === numbers.length && numbers.every(value =>
+    /^[0-9]{2}$/.test(value) && Number(value) >= 1 && Number(value) <= earlierTickets);
 }
 
 function proposalRevision(checkout: TrackerCheckout, tickets: DraftTicket[]): string {

@@ -75,9 +75,10 @@ export function InitiativeSpecAction({ topicId, spec, onLink, onApproved, onAppr
 }) {
   const [failed, setFailed] = useState(false);
   const [confirmingDraft, setConfirmingDraft] = useState(false);
+  const approvalDisabled = disabled || approving;
 
   async function approve() {
-    if (disabled || approving) return;
+    if (approvalDisabled) return;
     onApproving(true);
     setFailed(false);
     try {
@@ -90,21 +91,21 @@ export function InitiativeSpecAction({ topicId, spec, onLink, onApproved, onAppr
   }
 
   if (!spec) return <button type="button" disabled={disabled} onClick={onLink}>Link a Spec</button>;
-  if (spec.approvedAt && draftStarted) return null;
-  if (spec.approvedAt && confirmingDraft) return (
+  if (!spec.approvedAt) return (
+    <>
+      <button type="button" disabled={approvalDisabled} onClick={approve}>{approving ? 'Approving…' : 'Approve Spec'}</button>
+      {failed && <p className="error" role="alert">Home couldn’t confirm approval. Try again.</p>}
+    </>
+  );
+  if (draftStarted) return null;
+  if (!confirmingDraft) {
+    return <button type="button" disabled={disabled} onClick={() => setConfirmingDraft(true)}>Draft implementation tickets</button>;
+  }
+  return (
     <div className="actions">
       <button type="button" disabled={disabled} onClick={onDraft}>Run with AI</button>
       <button type="button" disabled={disabled} onClick={() => setConfirmingDraft(false)}>Cancel</button>
     </div>
-  );
-  if (spec.approvedAt) {
-    return <button type="button" disabled={disabled} onClick={() => setConfirmingDraft(true)}>Draft implementation tickets</button>;
-  }
-  return (
-    <>
-      <button type="button" disabled={disabled || approving} onClick={approve}>{approving ? 'Approving…' : 'Approve Spec'}</button>
-      {failed && <p className="error" role="alert">Home couldn’t confirm approval. Try again.</p>}
-    </>
   );
 }
 
