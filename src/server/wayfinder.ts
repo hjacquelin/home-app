@@ -143,7 +143,11 @@ export function registerWayfinder(
     return work;
   }
 
-  function topicWorkspace(topic: NonNullable<ReturnType<typeof store.getTopic>>, project: AiOptions, checkout: TrackerCheckout) {
+  function topicWorkspace(
+    topic: NonNullable<ReturnType<typeof store.getTopic>>,
+    project: Parameters<typeof store.ai.reserveWorkspace>[1],
+    checkout: TrackerCheckout,
+  ) {
     const existing = store.ai.workspace(topic.id);
     const topicCheckout = trackerCheckout(existing?.repository ?? project.repository);
     if (topicCheckout?.root !== checkout.root || topicCheckout.identity !== checkout.identity) return undefined;
