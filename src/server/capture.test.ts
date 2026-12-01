@@ -66,6 +66,7 @@ describe('Capture inbox', () => {
 
     const changed = await save('green gate');
     expect(changed.statusCode).toBe(409);
+    expect(changed.json()).toEqual({ message: 'This request already saved a different Capture.' });
     expect((await app.inject('/api/library')).json().captures)
       .toEqual([expect.objectContaining({ preview: 'blue gate' })]);
   });
@@ -87,7 +88,81 @@ describe('Capture inbox', () => {
     now = new Date('2026-11-26T14:00:00.000Z');
     expect((await app.inject(topicUrl)).json().lastRevisitedAt).toBe('2026-11-25T14:00:00.000Z');
 
-    const unknownUrl = '/api/topics/' + randomUUID() + '/revisit';
-    expect((await app.inject({ method: 'POST', url: unknownUrl })).statusCode).toBe(404);
+    const reopened = await app.inject({
+      method: 'POST', url: topicUrl + '/revisit', headers: { prefer: 'return=representation' },
+    });
+    expect(reopened.statusCode).toBe(200);
+    expect(reopened.json().lastRevisitedAt).toBe('2026-11-25T14:00:00.000Z');
+    expect((await app.inject(topicUrl)).json().lastRevisitedAt).toBe('2026-11-26T14:00:00.000Z');
+  });
+
+  it.each([{ headers: {} }, { headers: { prefer: 'return=representation' } }])('returns a useful error when revisiting a missing Topic ($headers)', async ({ headers }) => {
+    const app = openApp(':memory:');
+    const response = await app.inject({
+      method: 'POST', url: '/api/topics/' + randomUUID() + '/revisit', headers,
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ message: 'Topic not found.' });
+  });
+
+  it('rejects empty names and leaves the Topic unchanged', async () => {
+    const app = openApp(':memory:');
+    const saved = await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text: 'Gate', requestId: randomUUID() },
+    });
+    const url = '/api/topics/' + saved.json().id;
+    for (const payload of [undefined, { title: '' }, { title: '  ' }]) {
+      const response = await app.inject({ method: 'PATCH', url, payload });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ message: 'Enter a Topic name.' });
+    }
+    expect((await app.inject(url)).json()).toEqual(saved.json());
+  });
+});
+
+describe('Topic notes', () => {
+  it('rejects invalid notes without changing the Thread', async () => {
+    const app = openApp(':memory:');
+    const capture = await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text: 'Gate', requestId: randomUUID() },
+    });
+    const topic = capture.json();
+    const url = '/api/topics/' + topic.id;
+    const valid = { kind: 'reflection', text: 'Check the hinge', requestId: randomUUID() };
+
+    for (const [invalid, message] of [
+      [{ ...valid, kind: 'task' }, 'Choose a Reflection or Takeaway.'],
+      [{ ...valid, text: '  ' }, 'Enter some wording to save.'],
+      [{ ...valid, requestId: 'invalid' }, 'Note request ID is invalid.'],
+    ] as const) {
+      const response = await app.inject({ method: 'POST', url: url + '/notes', payload: invalid });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ message });
+    }
+    expect((await app.inject(url)).json().thread).toEqual(topic.thread);
+  });
+
+  it.each(['reflection', 'takeaway'])('saves a %s verbatim and distinguishes retries from conflicts', async kind => {
+    const app = openApp(':memory:');
+    const capture = await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text: 'Gate', requestId: randomUUID() },
+    });
+    const url = '/api/topics/' + capture.json().id;
+    const wording = '  Check the hinge.\nBring a ruler.  ';
+    const requestId = randomUUID();
+    const save = (text: string) => app.inject({
+      method: 'POST', url: url + '/notes', payload: { kind, text, requestId },
+    });
+
+    const saved = await save(wording);
+    expect(saved.statusCode).toBe(201);
+    expect(saved.json().thread.at(-1)).toMatchObject({ kind, text: wording });
+    const retry = await save(wording);
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().thread).toEqual(saved.json().thread);
+    const conflict = await save('Replace the hinge');
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual({ message: 'This request already saved a different note.' });
+    expect((await app.inject(url)).json().thread).toEqual(saved.json().thread);
   });
 });
