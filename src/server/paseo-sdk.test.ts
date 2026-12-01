@@ -235,6 +235,51 @@ test.each(['valid', 'stalled', 'wrong epoch'] as const)('reconciles an older who
   }
 });
 
+test.each([true, false])('replays forward pages only when the cursor advances (%s)', async advances => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const successfulTurns = ['seed'];
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const seedCursor = { epoch: 1, seq: 10 };
+  const nextCursor = { epoch: 1, seq: 15 };
+  sdk.refetch.mockResolvedValueOnce({
+    ...page, endCursor: seedCursor,
+    entries: [{ turnId: 'seed', seqEnd: 10, item: { type: 'assistant_message', text: 'Previous answer' } }],
+  });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => successfulTurns,
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    successfulTurns[0] = 'new-turn';
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, endCursor: advances ? nextCursor : seedCursor, hasNewer: true,
+      entries: [{ turnId: 'new-turn', seqEnd: 11, item: { type: 'assistant_message', text: 'Partial answer' } }],
+    });
+    if (advances) sdk.refetch.mockResolvedValueOnce({
+      ...page, endCursor: { epoch: 1, seq: 20 },
+      entries: [{ turnId: 'new-turn', seqEnd: 20, item: { type: 'assistant_message', text: 'Complete answer' } }],
+    });
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(sdk.refetch.mock.calls.slice(1).map(([request]) => request)).toEqual(
+      (advances ? [seedCursor, nextCursor] : [seedCursor]).map(cursor => ({
+        direction: 'after', cursor, projection: 'canonical', limit: 50,
+      })),
+    );
+    expect(listener.mock.calls).toEqual([
+      ...(advances ? [[{
+        status: 'turn-ended', agentId: intent.agentId, turnId: 'new-turn', outcome: 'completed', finalMessage: 'Complete answer',
+      }]] : []),
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
 test('replays a live completion after retrying a failed transcript read and signals subscription loss', async () => {
   const sdk = fakeSdk();
   const listener = vi.fn();
