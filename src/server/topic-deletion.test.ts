@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import type { LaunchIntent, WorkspaceAddress } from './paseo-adapter.ts';
 import { expect, test } from 'vitest';
 import { createApp } from './app.ts';
@@ -208,9 +209,18 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
       if (this.attempts.length === 2) throw new Error('Archival response lost');
     }
   }();
+  const alias = new class extends FakePaseo {
+    override async hostId() {
+      await setImmediate();
+      return paseo.hostId();
+    }
+  }();
   const options = {
     databasePath: join(directory, 'home.sqlite'),
-    ai: { paseo, repository: join(directory, 'different-repository'), wayfinderTracker: directory },
+    ai: {
+      paseo, repository: join(directory, 'different-repository'), wayfinderTracker: directory,
+      draftHost: { paseo: alias, projects: {} },
+    },
   };
   let app = createApp(options);
   const pending = async () => (await app.inject('/api/library/pending-workspace-cleanup')).json();
@@ -249,6 +259,7 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
     await expect.poll(pending, { timeout: 5_000 }).toEqual({ pending: 0 });
     expect(paseo.attempts).toEqual(Array(3).fill({ hostId, workspaceId }));
     expect(paseo.archivedWorkspaces).toEqual([workspaceId]);
+    expect(alias.archivedWorkspaces).toEqual([]);
     expect((await app.inject(url)).statusCode).toBe(404);
   } finally {
     launchResponse.resolve();

@@ -141,23 +141,82 @@ export function registerAiRuns(
     return true;
   }
 
+  async function observeRecoverableRun(paseo: PaseoAdapter, launch: LaunchIntent, run: RecoverableRun): Promise<boolean> {
+    const unsubscribe = await paseo.observe(launch, observation => {
+      if (stopping) return;
+      try {
+        handleObservation(launch, observation);
+      } catch (error) {
+        app.log.error({ err: error, runId: run.id }, 'Home could not process the Paseo run update');
+      }
+    }, {
+      successfulTurns: () => store.ai.uncheckedSuccessfulTurns(run.id),
+      ...(run.ticketDraft && { checkedTurns: () => store.ai.checkedDraftTurns(run.id) }),
+      subscriptionLost: () => stopObserving(run.id),
+    });
+    if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) {
+      unsubscribe();
+      return false;
+    }
+    observers.set(run.id, unsubscribe);
+    return true;
+  }
+
+  async function confirmRecoveredDispatch(paseo: PaseoAdapter, launch: LaunchIntent, found: boolean) {
+    try {
+      // Possession of a session alone does not confirm dispatch. Resume its original keyed launch.
+      const address = await paseo.launch(launch);
+      if (!sameSession(launch, address)) throw new Error('Paseo returned a different session.');
+      store.ai.confirmSession(launch);
+    } catch (error) {
+      store.ai.markLaunchUncertain(launch, found);
+      throw error;
+    }
+  }
+
+  async function resumeRecoveredRun(paseo: PaseoAdapter, launch: LaunchIntent, run: RecoverableRun) {
+    const mustConfirm = !run.dispatched;
+    const found = mustConfirm && Boolean(run.hostId) && sameSession(launch, await paseo.findSession(launch));
+    if (stopping) return;
+    if (!observers.has(run.id) && !await observeRecoverableRun(paseo, launch, run)) return;
+    if (mustConfirm) await confirmRecoveredDispatch(paseo, launch, found);
+  }
+
+  function publishRecoveredDraft(run: RecoverableRun) {
+    return run.ticketDraft && run.hostId && run.model && publishApprovedDraft({ ...run, hostId: run.hostId, model: run.model });
+  }
+
+  async function establishRecoveredDraftWorkspace(
+    paseo: PaseoAdapter, launch: LaunchIntent, workspace: WorkspaceIntent, project: NonNullable<ReturnType<typeof draftProject>>,
+  ) {
+    const workspaceId = await paseo.createWorkspace({ ...workspace, workspaceId: launch.workspaceId,
+      repository: project.repository, projectId: project.projectId ?? null });
+    if (workspaceId !== launch.workspaceId) throw new Error('Paseo returned a different draft workspace.');
+    store.ai.establishDraftWorkspace(launch);
+  }
+
   function reconcile(run: RecoverableRun): Promise<void> | undefined {
     if (!config || !provisionWorkspace || stopping) return;
     const paseo = run.ticketDraft ? draftPaseo : config.paseo;
     if (!paseo || (run.ticketDraft && !paseo.supportsIsolatedTicketDrafts)) return;
-    if (run.ticketDraft && run.hostId && run.model && publishApprovedDraft({ ...run, hostId: run.hostId, model: run.model })) return;
+    if (publishRecoveredDraft(run)) return;
     const workspace = store.ai.workspace(run.topicId)!;
     const isolatedProject = run.ticketDraft && config.draftHost && draftProject(run.ticketDraft.repository);
     if (run.ticketDraft && config.draftHost && (!isolatedProject || run.workspaceId === workspace.workspaceId)) return;
-    const mustConfirm = !run.dispatched;
-    if (!mustConfirm && observers.has(run.id)) return;
-    const existing = inFlight.get(run.id);
-    if (existing) return existing;
+    if (run.dispatched && observers.has(run.id)) return;
+    return inFlight.get(run.id) ?? recoverRun(run, paseo, workspace, isolatedProject, config.paseo, provisionWorkspace);
+  }
 
+  function recoverRun(
+    run: RecoverableRun, paseo: PaseoAdapter, workspace: WorkspaceIntent,
+    isolatedProject: ReturnType<typeof draftProject> | false, regularPaseo: PaseoAdapter,
+    provision: NonNullable<typeof provisionWorkspace>,
+  ): Promise<void> {
+    const mustConfirm = !run.dispatched;
     const work = store.duringTopicWork(run.topicId, async () => {
       try {
         const hostId = await paseo.hostId();
-        if (isolatedProject && !run.hostId && hostId === await config.paseo.hostId()) {
+        if (isolatedProject && !run.hostId && hostId === await regularPaseo.hostId()) {
           throw new Error('Ticket drafting requires a separate Paseo host.');
         }
         if (stopping) return;
@@ -165,52 +224,10 @@ export function registerAiRuns(
         const model = run.model ?? await paseo.defaultModel();
         if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) return;
         const launch = store.ai.bindLaunch(run, hostId, model);
-        if (isolatedProject) {
-          if (mustConfirm) {
-            const workspaceId = await paseo.createWorkspace({ ...workspace, workspaceId: run.workspaceId,
-              repository: isolatedProject.repository, projectId: isolatedProject.projectId ?? null });
-            if (workspaceId !== run.workspaceId) throw new Error('Paseo returned a different draft workspace.');
-            store.ai.establishDraftWorkspace(launch);
-          }
-        } else {
-          await provisionWorkspace(workspace);
-        }
+        if (!isolatedProject) await provision(workspace);
+        else if (mustConfirm) await establishRecoveredDraftWorkspace(paseo, launch, workspace, isolatedProject);
 
-        let found = false;
-        if (mustConfirm && run.hostId) {
-          found = sameSession(launch, await paseo.findSession(launch));
-        }
-        if (stopping) return;
-        if (!observers.has(run.id)) {
-          const unsubscribe = await paseo.observe(launch, observation => {
-            if (stopping) return;
-            try {
-              handleObservation(launch, observation);
-            } catch (error) {
-              app.log.error({ err: error, runId: run.id }, 'Home could not process the Paseo run update');
-            }
-          }, {
-            successfulTurns: () => store.ai.uncheckedSuccessfulTurns(run.id),
-            ...(run.ticketDraft && { checkedTurns: () => store.ai.checkedDraftTurns(run.id) }),
-            subscriptionLost: () => stopObserving(run.id),
-          });
-          if (stopping || !store.ai.recoverableRuns(run.taskId).some(current => current.id === run.id)) {
-            unsubscribe();
-            return;
-          }
-          observers.set(run.id, unsubscribe);
-        }
-        if (mustConfirm) {
-          try {
-            // Possession of a session alone does not confirm dispatch. Resume its original keyed launch.
-            const address = await paseo.launch(launch);
-            if (!sameSession(launch, address)) throw new Error('Paseo returned a different session.');
-            store.ai.confirmSession(launch);
-          } catch (error) {
-            store.ai.markLaunchUncertain(launch, found);
-            throw error;
-          }
-        }
+        await resumeRecoveredRun(paseo, launch, run);
       } catch (error) {
         if (!stopping) app.log.warn({ err: error, runId: run.id }, 'Home could not reconcile the Paseo run');
       }

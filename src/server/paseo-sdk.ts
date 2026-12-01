@@ -126,19 +126,7 @@ export class PaseoSdk implements PaseoAdapter {
         listener({ status: 'turn-ended', agentId: intent.agentId, turnId, outcome: 'completed', finalMessage: assistant?.text ?? null, userMessage: user?.text });
       }
       if (!observing) return;
-      if (snapshot.pendingPermissions.length) listener({ status: 'awaiting-permission' });
-      else if (snapshot.activeTurn || snapshot.status === 'running') listener({ status: 'running' });
-      else if (snapshot.status === 'idle' && !failed && !snapshot.lastError) {
-        const snapshotSuccess = snapshot.attentionReason === 'finished' && snapshot.lastUserMessageAt &&
-          snapshot.attentionTimestamp && Date.parse(snapshot.attentionTimestamp) >= Date.parse(snapshot.lastUserMessageAt);
-        listener({
-          status: 'awaiting-reply',
-          ...(snapshotSuccess && { completedBetween: {
-            startedAt: snapshot.lastUserMessageAt!, finishedAt: snapshot.attentionTimestamp!,
-          } }),
-        });
-      }
-      else listener({ status: 'unfinished' });
+      listener(snapshotObservation(snapshot, failed));
     }
 
     const schedule = () => {
@@ -158,16 +146,18 @@ export class PaseoSdk implements PaseoAdapter {
       })().finally(() => { reconciling = false; });
     };
 
+    function recordSuccess(turnId?: string | null) {
+      if (!turnId) return;
+      pending.add(turnId);
+      if (recovery) listener({ status: 'turn-succeeded', agentId: intent.agentId, turnId });
+    }
+
     const subscription = agent.timeline.subscribe(({ agentId, event }) => {
       if (agentId !== intent.agentId || !observing) return;
       switch (event.type) {
         case 'replacement':
-          transcript.reset();
-          recoverHistory = Boolean(recovery?.checkedTurns);
-          lifecycleRevision++;
-          schedule();
-          break;
         case 'subscription_restored':
+          if (event.type === 'replacement') transcript.reset();
           recoverHistory = Boolean(recovery?.checkedTurns);
           lifecycleRevision++;
           schedule();
@@ -188,10 +178,7 @@ export class PaseoSdk implements PaseoAdapter {
         case 'turn_completed':
           failed = false;
           lifecycleRevision++;
-          if (event.turnId) {
-            pending.add(event.turnId);
-            if (recovery) listener({ status: 'turn-succeeded', agentId, turnId: event.turnId });
-          }
+          recordSuccess(event.turnId);
           schedule();
           break;
         case 'turn_failed':
@@ -286,4 +273,20 @@ export class PaseoSdk implements PaseoAdapter {
   async close(): Promise<void> {
     await this.client.close();
   }
+}
+
+type AgentSnapshot = NonNullable<Awaited<ReturnType<ReturnType<PaseoClient['agents']['ref']>['refresh']>>>['agent'];
+
+function snapshotObservation(snapshot: AgentSnapshot, failed: boolean): RunObservation {
+  if (snapshot.pendingPermissions.length) return { status: 'awaiting-permission' };
+  if (snapshot.activeTurn || snapshot.status === 'running') return { status: 'running' };
+  if (snapshot.status !== 'idle' || failed || snapshot.lastError) return { status: 'unfinished' };
+
+  const { attentionReason, lastUserMessageAt, attentionTimestamp } = snapshot;
+  const completed = attentionReason === 'finished' && lastUserMessageAt && attentionTimestamp
+    && Date.parse(attentionTimestamp) >= Date.parse(lastUserMessageAt);
+  return {
+    status: 'awaiting-reply',
+    ...(completed && { completedBetween: { startedAt: lastUserMessageAt!, finishedAt: attentionTimestamp! } }),
+  };
 }
