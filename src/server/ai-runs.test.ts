@@ -76,6 +76,10 @@ it('keeps ambiguous or invalid results open and saves a valid successful report 
       { ...turn, agentId: randomUUID() },
       { ...turn, finalMessage: JSON.stringify({ ...report, runId: randomUUID() }) },
       { ...turn, finalMessage: JSON.stringify({ ...report, reportMarkdown: '  ' }) },
+      { ...turn, finalMessage: JSON.stringify({ ...report, agentId: randomUUID() }) },
+      { ...turn, finalMessage: JSON.stringify({ ...report, version: 2 }) },
+      { ...turn, finalMessage: JSON.stringify({ ...report, kind: 'ticket-draft' }) },
+      { ...turn, finalMessage: JSON.stringify({ ...report, reportMarkdown: 'a'.repeat(128_000) }) },
       { ...turn, finalMessage: 'Could you share the hinge size?' },
     ]) {
       paseo.emit(agentId, invalid);
@@ -83,7 +87,8 @@ it('keeps ambiguous or invalid results open and saves a valid successful report 
       expect((await app.inject('/api/reports/pending')).json()).toEqual([]);
     }
 
-    paseo.emit(agentId, turn, turn);
+    const fenced = { ...turn, finalMessage: ['```JSON', JSON.stringify(report), '```'].join('\n') };
+    paseo.emit(agentId, fenced, fenced);
     const pending = (await app.inject('/api/reports/pending')).json();
     expect(pending).toMatchObject([{ id, text: report.reportMarkdown, reviewedAt: null }]);
     expect((await app.inject(topicUrl)).json().thread.slice(-2)).toMatchObject([
@@ -173,6 +178,40 @@ it('preserves the SQLite error when a failed write already rolled back its trans
     fixtureDatabase.exec('DROP TRIGGER fixture_rollback');
     expect((await app.inject({ method: 'POST', url: runUrl })).statusCode).toBe(202);
     expect(paseo.launches).toHaveLength(1);
+  } finally {
+    fixtureDatabase.close();
+    await app.close();
+  }
+});
+
+it('rolls back the report when task completion fails and accepts a later retry', async () => {
+  const paseo = new FakePaseo();
+  const databasePath = join(mkdtempSync(join(tmpdir(), 'home-report-')), 'home.sqlite');
+  const app = createApp({ databasePath, ai: { paseo, repository: 'C:/Home' } });
+  const fixtureDatabase = new DatabaseSync(databasePath);
+  try {
+    const { runUrl, topicUrl } = await addTask(app, 'ai', 'Compare hinges');
+    expect((await app.inject({ method: 'POST', url: runUrl })).statusCode).toBe(202);
+    const { id, agentId } = paseo.launches[0];
+    const turn = {
+      status: 'turn-ended' as const, agentId, turnId: 'first', outcome: 'completed' as const,
+      finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'report', reportMarkdown: 'Use brass.' }),
+    };
+    fixtureDatabase.exec(`
+      CREATE TRIGGER fixture_completion BEFORE UPDATE OF completed_at ON tasks
+      BEGIN SELECT RAISE(ABORT, 'fixture completion failed'); END;
+    `);
+    paseo.emit(agentId, turn);
+    expect((await app.inject('/api/reports/' + id)).statusCode).toBe(404);
+    expect((await app.inject('/api/reports/pending')).json()).toEqual([]);
+    expect((await app.inject(topicUrl)).json().thread.at(-1)).toMatchObject({ kind: 'task', status: 'open' });
+
+    fixtureDatabase.exec('DROP TRIGGER fixture_completion');
+    paseo.emit(agentId, { ...turn, turnId: 'retry' });
+    expect((await app.inject(topicUrl)).json().thread.slice(-2)).toMatchObject([
+      { kind: 'task', status: 'done', run: { status: 'completed' } },
+      { kind: 'report', id, text: 'Use brass.' },
+    ]);
   } finally {
     fixtureDatabase.close();
     await app.close();

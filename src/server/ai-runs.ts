@@ -71,13 +71,19 @@ export function registerAiRuns(
   }
 
   function handleObservation(launch: LaunchIntent, observation: RunObservation) {
-    if (observation.status !== 'turn-ended' && observation.status !== 'turn-succeeded') {
-      if (observation.status === 'awaiting-reply' && observation.completedBetween &&
-          store.ai.canRecoverSidecar(launch.id) &&
-          acceptResult(launch, '', publishedResult(launch, observation.completedBetween), true)) return;
-      store.ai.setStatus(launch.id, observation.status);
-      return;
+    switch (observation.status) {
+      case 'turn-ended':
+      case 'turn-succeeded':
+        handleTurn(launch, observation);
+        return;
+      case 'awaiting-reply':
+        if (observation.completedBetween && store.ai.canRecoverSidecar(launch.id) &&
+            acceptResult(launch, '', publishedResult(launch, observation.completedBetween), true)) return;
     }
+    store.ai.setStatus(launch.id, observation.status);
+  }
+
+  function handleTurn(launch: LaunchIntent, observation: Extract<RunObservation, { status: 'turn-ended' | 'turn-succeeded' }>) {
     if (observation.agentId !== launch.agentId) return;
     if (observation.status === 'turn-succeeded') {
       if (observation.turnId) store.ai.recordSuccessfulTurn(launch.id, observation.turnId);
@@ -87,8 +93,10 @@ export function registerAiRuns(
       store.ai.failTurn(launch.id, observation.turnId);
       return;
     }
+    if (observation.turnId) handleCompletedTurn(launch, observation);
+  }
 
-    if (!observation.turnId) return;
+  function handleCompletedTurn(launch: LaunchIntent, observation: Extract<RunObservation, { status: 'turn-ended' }>) {
     if (launch.ticketDraft && observation.userMessage) {
       const saved = store.ai.ticketProposal(launch.id);
       if (saved && observation.userMessage.trim() === ticketApprovalCommand(saved.proposal) &&

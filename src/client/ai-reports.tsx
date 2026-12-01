@@ -69,6 +69,21 @@ export function HomeReviewQueue() {
   );
 }
 
+function ReportContents({ report }: { report: AiReport }) {
+  return (
+    <>
+      <p className="muted">{report.reviewedAt ? 'Reviewed' : 'Awaiting review'}</p>
+      <article className="report-body">
+        <Markdown skipHtml disallowedElements={['img']}>{report.text}</Markdown>
+      </article>
+      {report.tickets?.map(ticket => (
+        <a key={ticket.href} className="button preview" href={ticket.href} target="_blank" rel="noreferrer">{ticket.label}</a>
+      ))}
+      <SessionLinks session={report.session} />
+    </>
+  );
+}
+
 export function ReportScreen({ id, fromTopic, navigate }: {
   id: string;
   fromTopic: boolean;
@@ -76,9 +91,10 @@ export function ReportScreen({ id, fromTopic, navigate }: {
 }) {
   const [report, setReport] = useState<(AiReport & { topicArchived: boolean }) | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [reviewFailed, setReviewFailed] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const origin = fromTopic && report ? '/topics/' + encodeURIComponent(report.topicId) : '/home';
+  const [reviewStatus, setReviewStatus] = useState<'idle' | 'saving' | 'failed'>('idle');
+  const reviewing = reviewStatus === 'saving';
+  const returnToTopic = fromTopic && report;
+  const origin = returnToTopic ? '/topics/' + encodeURIComponent(returnToTopic.topicId) : '/home';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -90,14 +106,12 @@ export function ReportScreen({ id, fromTopic, navigate }: {
 
   async function markReviewed() {
     if (reviewing) return;
-    setReviewing(true);
-    setReviewFailed(false);
+    setReviewStatus('saving');
     try {
       await reviewReport(id);
       navigate(origin);
     } catch {
-      setReviewFailed(true);
-      setReviewing(false);
+      setReviewStatus('failed');
     }
   }
 
@@ -106,26 +120,15 @@ export function ReportScreen({ id, fromTopic, navigate }: {
       <h1>{report?.title ?? 'AI report'}</h1>
       {loadFailed && <p role="alert" className="error">Home couldn’t load this report.</p>}
       {!loadFailed && !report && <p role="status">Loading report…</p>}
-      {report && (
-        <>
-          <p className="muted">{report.reviewedAt ? 'Reviewed' : 'Awaiting review'}</p>
-          <article className="report-body">
-            <Markdown skipHtml disallowedElements={['img']}>{report.text}</Markdown>
-          </article>
-          {report.tickets?.map(ticket => (
-            <a key={ticket.href} className="button preview" href={ticket.href} target="_blank" rel="noreferrer">{ticket.label}</a>
-          ))}
-          <SessionLinks session={report.session} />
-        </>
-      )}
-      {reviewFailed && <p role="alert" className="error">Home couldn’t mark the report reviewed. Try again.</p>}
+      {report && <ReportContents report={report} />}
+      {reviewStatus === 'failed' && <p role="alert" className="error">Home couldn’t mark the report reviewed. Try again.</p>}
       <div className="actions">
         {report && !report.reviewedAt && (
           <button className="primary" type="button" disabled={reviewing || report.topicArchived} onClick={markReviewed}>
             {reviewing ? 'Marking reviewed…' : 'Mark as reviewed'}
           </button>
         )}
-        <a className="button" href={origin}>{fromTopic && report ? 'Back to Topic' : 'Back to Home'}</a>
+        <a className="button" href={origin}>{returnToTopic ? 'Back to Topic' : 'Back to Home'}</a>
       </div>
     </>
   );

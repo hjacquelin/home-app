@@ -8,15 +8,20 @@ export function reportResult(message: string | null, runId: string, agentId?: st
   const trimmed = message.trim();
   const fenced = /^```(?:json)?\s*\n([\s\S]+)\n```$/i.exec(trimmed);
   try {
-    const result: unknown = JSON.parse(fenced?.[1] ?? trimmed);
-    if (!result || typeof result !== 'object') return null;
-    if (!('version' in result) || result.version !== 1) return null;
-    if (!('runId' in result) || result.runId !== runId) return null;
-    if (agentId && (requireAgent || 'agentId' in result) && !('agentId' in result && result.agentId === agentId)) return null;
-    if (!('kind' in result) || result.kind !== kind) return null;
-    if (!('reportMarkdown' in result) || typeof result.reportMarkdown !== 'string') return null;
-    return result.reportMarkdown.trim() ? result as { reportMarkdown: string; tickets?: unknown } : null;
+    const parsed: unknown = JSON.parse(fenced?.[1] ?? trimmed);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const result = parsed as Record<string, unknown>;
+    if (result.version !== 1 || result.runId !== runId || result.kind !== kind) return null;
+    if (!matchesReportAgent(result, agentId, requireAgent)) return null;
+    const { reportMarkdown } = result;
+    if (typeof reportMarkdown !== 'string' || !reportMarkdown.trim()) return null;
+    return result as { reportMarkdown: string; tickets?: unknown };
   } catch {
     return null;
   }
+}
+
+function matchesReportAgent(result: Record<string, unknown>, agentId: string | undefined, requireAgent: boolean) {
+  if (!agentId) return true;
+  return result.agentId === agentId || (!requireAgent && !('agentId' in result));
 }
