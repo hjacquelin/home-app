@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
@@ -69,17 +70,42 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
   };
 }
 
-it('recovers the same saved session when the launch response is lost and Home restarts', async () => {
-  const paseo = new LostResponsePaseo();
+it('confirms an uncertain launch only after the owning host returns the saved session address', async () => {
+  const probedForeignHost = Promise.withResolvers<void>();
+  const paseo = new class extends LostResponsePaseo {
+    foreignHost = false;
+
+    override async hostId() {
+      if (!this.foreignHost) return super.hostId();
+      probedForeignHost.resolve();
+      return 'foreign host';
+    }
+
+    override async launch(intent: LaunchIntent) {
+      const address = await super.launch(intent);
+      return this.launches.length === 2 ? { ...address, workspaceId: 'different workspace' } : address;
+    }
+  }();
   const home = fixture(paseo);
   try {
     const run = await home.launch();
     paseo.emit(run.agentId, { status: 'awaiting-reply' });
+    paseo.foreignHost = true;
+    await home.restart();
+    await probedForeignHost.promise;
+    await setImmediate();
+    expect(paseo.launches).toHaveLength(1);
+    paseo.foreignHost = false;
+    await home.restart();
+    await expect.poll(home.task).toMatchObject({
+      status: 'open', run: { id: run.id, status: 'launch-uncertain' },
+    });
+    expect(paseo.launches).toHaveLength(2);
     await home.restart();
     await expect.poll(home.task).toMatchObject({
       status: 'open', run: { id: run.id, session: { nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId } },
     });
-    expect(paseo.launches).toHaveLength(2);
+    expect(paseo.launches).toHaveLength(3);
     expect(new Set(paseo.launches.map(({ agentId }) => agentId))).toEqual(new Set([run.agentId]));
   } finally {
     await home.close();
@@ -142,41 +168,48 @@ it('recovers a report from transcript history when Home recorded success before 
   }
 });
 
-it.each(['awaiting-reply', 'awaiting-permission', 'canceled', 'failed', 'ambiguous', 'missing', 'invalid'] as const)(
-  'leaves the task open after replaying a %s turn',
-  async state => {
-    const paseo = new FakePaseo();
-    const home = fixture(paseo);
-    try {
-      const run = await home.launch();
-      const report = JSON.stringify({ version: 1, kind: 'report', runId: run.id, reportMarkdown: 'The brass hinge fits.' });
-      if (state === 'awaiting-reply' || state === 'awaiting-permission') {
-        if (state === 'awaiting-permission') {
-          writeFileSync(run.resultPath! + '.tmp', JSON.stringify({
-            version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'The brass hinge fits.',
-          }));
-          renameSync(run.resultPath! + '.tmp', run.resultPath!);
-        }
-        paseo.emit(run.agentId, { status: state });
-      } else {
-        if (state !== 'ambiguous') {
-          paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
-        }
-        await home.disconnect();
-        paseo.emit(run.agentId, {
-          status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn',
-          outcome: state === 'canceled' || state === 'failed' ? state : 'completed',
-          finalMessage: state === 'missing' ? null : state === 'invalid' ? 'Invalid report' : report,
-        });
-      }
-      const expected = state === 'canceled' || state === 'failed' ? 'unfinished'
-        : state === 'awaiting-permission' ? state : 'awaiting-reply';
-      await home.replayOpen(expected);
-    } finally {
-      await home.close();
+it.each(['awaiting-reply', 'awaiting-permission'] as const)('leaves the task open while %s', async state => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    if (state === 'awaiting-permission') {
+      writeFileSync(run.resultPath! + '.tmp', JSON.stringify({
+        version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'The brass hinge fits.',
+      }));
+      renameSync(run.resultPath! + '.tmp', run.resultPath!);
     }
-  },
-);
+    paseo.emit(run.agentId, { status: state });
+    await home.replayOpen(state);
+  } finally {
+    await home.close();
+  }
+});
+
+it.each([
+  { state: 'canceled', outcome: 'canceled', recorded: true, finalMessage: 'report', expected: 'unfinished' },
+  { state: 'failed', outcome: 'failed', recorded: true, finalMessage: 'report', expected: 'unfinished' },
+  { state: 'ambiguous', outcome: 'completed', recorded: false, finalMessage: 'report', expected: 'awaiting-reply' },
+  { state: 'missing', outcome: 'completed', recorded: true, finalMessage: null, expected: 'awaiting-reply' },
+  { state: 'invalid', outcome: 'completed', recorded: true, finalMessage: 'Invalid report', expected: 'awaiting-reply' },
+] as const)('leaves the task open after replaying a $state turn', async ({ outcome, recorded, finalMessage, expected }) => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    if (recorded) paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
+    await home.disconnect();
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn', outcome,
+      finalMessage: finalMessage === 'report'
+        ? JSON.stringify({ version: 1, kind: 'report', runId: run.id, reportMarkdown: 'The brass hinge fits.' })
+        : finalMessage,
+    });
+    await home.replayOpen(expected);
+  } finally {
+    await home.close();
+  }
+});
 
 it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpublished'] as const)(
   'leaves the task open when the result file has %s',
@@ -218,6 +251,34 @@ it('keeps a canceled run open after reconnect reports the agent idle with a side
       startedAt: new Date(time - 5_000).toISOString(), finishedAt: new Date(time + 5_000).toISOString(),
     } });
     await home.replayOpen('unfinished');
+  } finally {
+    await home.close();
+  }
+});
+
+it.each(['hard-linked', 'oversized', 'invalid UTF-8'] as const)('leaves a task open with a %s sidecar', async fault => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    await home.disconnect();
+    const result = JSON.stringify({
+      version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'Valid report.',
+    });
+    const path = run.resultPath!;
+    if (fault === 'hard-linked') {
+      writeFileSync(path + '.original', result);
+      linkSync(path + '.original', path);
+    } else if (fault === 'oversized') {
+      writeFileSync(path, result.padEnd(512_001));
+    } else {
+      writeFileSync(path, Buffer.from(result.replace('Valid report.', 'Valid \xff report.'), 'latin1'));
+    }
+    const time = statSync(path).mtimeMs;
+    paseo.emit(run.agentId, { status: 'awaiting-reply', completedBetween: {
+      startedAt: new Date(time - 5_000).toISOString(), finishedAt: new Date(time + 5_000).toISOString(),
+    } });
+    await home.replayOpen('awaiting-reply');
   } finally {
     await home.close();
   }
