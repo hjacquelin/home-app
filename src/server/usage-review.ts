@@ -34,6 +34,54 @@ export function registerUsageReview(
     return { context, revision };
   }
 
+  async function launchReview(config: AiOptions, requestId: string, context: string) {
+    const { paseo } = config;
+    const workspace: WorkspaceIntent = {
+      topicId: requestId, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
+      title: 'Home usage review', repository: config.repository, projectId: config.projectId ?? null,
+    };
+    const [hostId, model] = await Promise.all([paseo.hostId(), config.model ?? paseo.defaultModel()]);
+    if (await paseo.createWorkspace(workspace) !== workspace.workspaceId) {
+      throw new Error('Paseo returned a different workspace.');
+    }
+    const launch: LaunchIntent = {
+      id: requestId, topicId: workspace.topicId, workspaceId: workspace.workspaceId,
+      taskId: requestId, task: 'Review Home usage', purpose: 'usage-review', agentId: randomUUID(),
+      context, hostId, model,
+    };
+    const captureIds = new Set((JSON.parse(context) as ReviewContext).captures.map(capture => capture.id));
+    let ready = false;
+    const unsubscribe = await paseo.observe(launch, observation => {
+      if (observation.status === 'turn-succeeded') return;
+      if (observation.status !== 'turn-ended') {
+        store.status(requestId, observation.status);
+        return;
+      }
+      if (observation.agentId !== launch.agentId || !observation.turnId) return;
+      if (observation.outcome !== 'completed') {
+        store.status(requestId, 'unfinished');
+        return;
+      }
+      const result = reviewResult(observation.finalMessage, requestId, captureIds);
+      if (!result) {
+        store.status(requestId, 'awaiting-reply');
+        return;
+      }
+      store.receive(requestId, {
+        ...result, tasks: result.tasks.map(task => ({ ...task, id: randomUUID() })),
+      });
+      ready = true;
+      stopObserving(requestId);
+    });
+    if (ready) unsubscribe();
+    else observers.set(requestId, unsubscribe);
+    const address = await paseo.launch(launch);
+    if (address.hostId !== hostId || address.workspaceId !== launch.workspaceId || address.agentId !== launch.agentId) {
+      throw new Error('Paseo returned a different session.');
+    }
+    store.session(requestId, hostId, launch.agentId);
+  }
+
   app.get('/api/usage-review', () => {
     const date = now();
     const since = new Date(date.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -66,52 +114,8 @@ export function registerUsageReview(
       }
 
       launching.add(requestId);
-      const { paseo } = config;
-      const workspace: WorkspaceIntent = {
-        topicId: requestId, workspaceId: 'wks_' + randomBytes(8).toString('hex'),
-        title: 'Home usage review', repository: config.repository, projectId: config.projectId ?? null,
-      };
       try {
-        const [hostId, model] = await Promise.all([paseo.hostId(), config.model ?? paseo.defaultModel()]);
-        if (await paseo.createWorkspace(workspace) !== workspace.workspaceId) {
-          throw new Error('Paseo returned a different workspace.');
-        }
-        const launch: LaunchIntent = {
-          id: requestId, topicId: workspace.topicId, workspaceId: workspace.workspaceId,
-          taskId: requestId, task: 'Review Home usage', purpose: 'usage-review', agentId: randomUUID(),
-          context: confirmed.context, hostId, model,
-        };
-        const captureIds = new Set((JSON.parse(confirmed.context) as ReviewContext).captures.map(capture => capture.id));
-        let ready = false;
-        const unsubscribe = await paseo.observe(launch, observation => {
-          if (observation.status === 'turn-succeeded') return;
-          if (observation.status !== 'turn-ended') {
-            store.status(requestId, observation.status);
-            return;
-          }
-          if (observation.agentId !== launch.agentId || !observation.turnId) return;
-          if (observation.outcome !== 'completed') {
-            store.status(requestId, 'unfinished');
-            return;
-          }
-          const result = reviewResult(observation.finalMessage, requestId, captureIds);
-          if (!result) {
-            store.status(requestId, 'awaiting-reply');
-            return;
-          }
-          store.receive(requestId, {
-            ...result, tasks: result.tasks.map(task => ({ ...task, id: randomUUID() })),
-          });
-          ready = true;
-          stopObserving(requestId);
-        });
-        if (ready) unsubscribe();
-        else observers.set(requestId, unsubscribe);
-        const address = await paseo.launch(launch);
-        if (address.hostId !== hostId || address.workspaceId !== launch.workspaceId || address.agentId !== launch.agentId) {
-          throw new Error('Paseo returned a different session.');
-        }
-        store.session(requestId, hostId, launch.agentId);
+        await launchReview(config, requestId, confirmed.context);
       } catch (error) {
         request.log.warn({ err: error, runId: requestId }, 'Home could not confirm the usage review launch');
         store.status(requestId, 'unfinished');
