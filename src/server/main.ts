@@ -2,6 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { PaseoSdk } from './paseo-sdk.ts';
 import { createApp } from './app.ts';
 import { configureWebPush } from './web-push.ts';
+import { parseDraftProjects } from './draft-projects.ts';
 import type { AiOptions } from './ai-runs.ts';
 
 const databasePath = resolve(process.env.HOME_DATABASE_PATH ?? resolve('data', 'home.sqlite'));
@@ -15,13 +16,7 @@ if (draftEndpoint || draftHostId || draftProjects || draftBrowserOrigin) {
   if (!draftEndpoint || !draftHostId || !draftProjects || draftEndpoint === paseoEndpoint) {
     throw new Error('Configure the isolated Paseo draft endpoint, host ID, and project mapping together.');
   }
-  const projects = JSON.parse(draftProjects) as NonNullable<AiOptions['draftHost']>['projects'];
-  if (!projects || Array.isArray(projects) || typeof projects !== 'object' || !Object.keys(projects).length ||
-      Object.values(projects).some(project => !project || typeof project.repository !== 'string' ||
-        !/^(?:\/|[a-z]:[/\\])/i.test(project.repository) ||
-        (project.projectId !== undefined && typeof project.projectId !== 'string'))) {
-    throw new Error('Each isolated Paseo project needs an absolute checkout path on the draft host.');
-  }
+  const projects = parseDraftProjects(draftProjects);
   const browser = draftBrowserOrigin ? URL.parse(draftBrowserOrigin) : null;
   if (draftBrowserOrigin && (!browser || !['http:', 'https:'].includes(browser.protocol) || browser.username ||
       browser.password || browser.pathname !== '/' || browser.search || browser.hash)) {

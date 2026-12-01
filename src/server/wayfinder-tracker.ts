@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { childNamePattern } from '../domain/wayfinder.ts';
 
 export interface TrackerCheckout {
   root: string;
@@ -26,7 +27,18 @@ export function sameCheckout(checkout: TrackerCheckout): boolean {
 }
 
 const mapPathPattern = /^\.scratch\/[\p{L}\p{N}_-]+\/map\.md$/u;
-export const childNamePattern = /^[0-9]{2,}-[\p{L}\p{N}_-]+\.md$/u;
+
+function readMarkdown(fd: number, size: number): string | null {
+  const bytes = Buffer.alloc(size + 1);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const read = readSync(fd, bytes, offset, bytes.length - offset, null);
+    if (read === 0) break;
+    offset += read;
+  }
+  if (offset !== size) return null;
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
+}
 
 export function trackerMarkdown(checkout: TrackerCheckout, path: string) {
   if (!sameCheckout(checkout)) return null;
@@ -44,15 +56,8 @@ export function trackerMarkdown(checkout: TrackerCheckout, path: string) {
       if (identity(actual) !== identity(expected) || actual.nlink !== 1n ||
           realpathSync.native(file) !== file || !sameCheckout(checkout)) return null;
       if (actual.size !== expected.size) return null;
-      const bytes = Buffer.alloc(Number(actual.size) + 1);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const read = readSync(fd, bytes, offset, bytes.length - offset, null);
-        if (read === 0) break;
-        offset += read;
-      }
-      if (offset !== Number(actual.size)) return null;
-      return { markdown: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset)), identity: identity(actual) };
+      const markdown = readMarkdown(fd, Number(actual.size));
+      return markdown === null ? null : { markdown, identity: identity(actual) };
     } finally {
       closeSync(fd);
     }

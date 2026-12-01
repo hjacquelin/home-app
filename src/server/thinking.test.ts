@@ -47,9 +47,20 @@ test('thinking can start with a focused question and only shares explicitly sele
     expect(run.context).toContain('The hallway.');
     expect(run.context).toContain('The entryway gets dark at night.');
     expect(run.context).not.toContain('Private unrelated idea.');
+    const topicUrl = '/api/topics/' + topic.id;
+    for (const finalMessage of [null, JSON.stringify({
+      version: 1, runId: run.id, kind: 'plan', text: 'a'.repeat(24_000),
+    })]) {
+      paseo.emit(run.agentId, {
+        agentId: run.agentId, status: 'turn-ended', outcome: 'completed', turnId: randomUUID(), finalMessage,
+      });
+      expect((await app.inject(topicUrl)).json<Topic>().thinking).toMatchObject([
+        { status: 'awaiting-reply', result: null },
+      ]);
+    }
     result(paseo, { kind: 'question', text: 'What would you like to change about the hallway?' }, 'question');
 
-    const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+    const reopened = (await app.inject(topicUrl)).json<Topic>();
     expect(reopened.thinking?.[0].result).toEqual({ kind: 'question', text: 'What would you like to change about the hallway?' });
     expect(reopened.thread.map(entry => entry.kind)).toEqual(['original-capture']);
     const decision = await app.inject({
@@ -81,6 +92,11 @@ test('an accepted plan stays in the Thread after restart', async () => {
     await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } });
     const run = result(paseo, { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' });
     const topicUrl = '/api/topics/' + topic.id;
+    expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
+    const other = await save(app, 'A separate project.');
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(other, run.id), payload: { decision: 'accept' },
+    })).statusCode).toBe(404);
     expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
 
     await app.close();

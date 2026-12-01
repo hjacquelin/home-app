@@ -1,5 +1,7 @@
 import type { AiRunStatus, AiSession } from './ai.ts';
 
+export const childNamePattern = /^[0-9]{2,}-[\p{L}\p{N}_-]+\.md$/u;
+
 export interface WayfinderRun {
   id: string;
   sourceCaptureId: string;
