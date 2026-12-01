@@ -224,3 +224,64 @@ it('keeps the claim across a restart when push acceptance is uncertain', async (
   expect((await reopened.inject('/api/reminders')).json()).toEqual({ publicKey, enabled: true });
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it('waits for the first deliberate activity even when the subscription has existed for weeks', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let now = new Date('2026-11-01T14:00:00.000Z');
+  const send = vi.fn<ReminderOptions['send']>(async () => {});
+  const app = openApp(':memory:', () => now, send);
+  const warn = vi.spyOn(app.log, 'warn');
+  expect((await enableReminders(app)).statusCode).toBe(204);
+
+  now = new Date('2026-11-22T14:00:00.000Z');
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(send).not.toHaveBeenCalled();
+
+  await saveCapture(app);
+  now = new Date('2026-11-29T14:00:00.000Z');
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(send).toHaveBeenCalledExactlyOnceWith(endpoint, 300);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it.each(['30', 'invalid', 'Sun, 08 Nov 2026 14:01:00 GMT'])(
+  'waits at least five minutes when push requests retry-after %s',
+  async after => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let now = new Date('2026-11-01T14:00:00.000Z');
+    const send = vi.fn<ReminderOptions['send']>(async () => {})
+      .mockResolvedValueOnce({ kind: 'retry', after });
+    const app = openApp(':memory:', () => now, send);
+    await saveCapture(app);
+    await enableReminders(app);
+
+    now = new Date('2026-11-08T14:00:00.000Z');
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    now = new Date('2026-11-08T14:04:59.999Z');
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    now = new Date('2026-11-08T14:05:00.000Z');
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(send).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  null, 'malformed', 'http://fcm.googleapis.com/wp/pixel',
+  'https://user@fcm.googleapis.com/wp/pixel',
+  'https://:password@fcm.googleapis.com/wp/pixel',
+  'https://fcm.googleapis.com/wp/pixel?data=1',
+  'https://fcm.googleapis.com/wp/pixel#fragment',
+  'https://fcm.googleapis.com/other/wp/pixel',
+  'https://fcm.googleapis.com/wp/pixel/extra',
+  'https://fcm.googleapis.com/wp/' + 'a'.repeat(4096),
+])('rejects invalid subscriptions without enabling reminders (%#)', async invalid => {
+  const app = openApp(':memory:');
+  const response = await app.inject({ method: 'PUT', url: '/api/reminders', payload: { endpoint: invalid } });
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toEqual({ message: 'A Chrome push subscription is required.' });
+  expect((await app.inject('/api/reminders')).json()).toEqual({ publicKey, enabled: false });
+});

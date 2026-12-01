@@ -150,15 +150,11 @@ export const runTicketDraft = (topicId: string) =>
 export const getReminderSettings = (signal: AbortSignal) => readJson<ReminderSettings>('/api/reminders', { signal });
 
 export async function setReminderSubscription(endpoint: string | null): Promise<void> {
-  const response = await fetch('/api/reminders', endpoint ? {
+  await request('/api/reminders', endpoint ? {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ endpoint }),
   } : { method: 'DELETE' });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(typeof body?.message === 'string' ? body.message : 'Home request failed (' + response.status + ')');
-  }
 }
 
 export const getUsageActivity = (signal: AbortSignal) => readJson<UsageActivity>('/api/usage-review', { signal });
