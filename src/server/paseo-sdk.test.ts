@@ -12,7 +12,10 @@ const intent: LaunchIntent = {
 };
 
 const draft = { ...intent, ticketDraft: { specReference: 'spec.md', repository: 'repository' } };
-const idle = { agent: { workspaceId: intent.workspaceId, status: 'idle', pendingPermissions: [] } };
+const idle = { agent: {
+  workspaceId: intent.workspaceId, status: 'idle', pendingPermissions: [] as string[],
+  activeTurn: null as string | null, attentionReason: '', lastUserMessageAt: '', attentionTimestamp: '',
+} };
 
 function fakeSdk(isolatedHostId?: string) {
   type TimelineListener = Parameters<PaseoAgentHandle['timeline']['subscribe']>[0];
@@ -109,6 +112,45 @@ test('discards an idle snapshot overtaken by a permission request and reports ca
   }
 });
 
+test('after timeline replacement replays only the newest messages from the verified workspace', async () => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const message = (seqEnd: number, text: string) => ({
+    turnId: 'done', seqEnd, item: { type: 'assistant_message', text },
+  });
+  sdk.refetch.mockResolvedValueOnce({ ...page, entries: [message(1, 'Old epoch')], endCursor: { epoch: 1, seq: 1 } });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => ['done'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, epoch: 2, entries: [message(5, 'Final answer'), message(4, 'Earlier answer')],
+      endCursor: { epoch: 2, seq: 5 },
+    });
+    sdk.emit({ type: 'replacement' });
+    await setImmediate();
+    expect(sdk.refetch).toHaveBeenLastCalledWith(expect.objectContaining({ direction: 'tail', wholeTurns: true }));
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'done', outcome: 'completed', finalMessage: 'Final answer' }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+
+    listener.mockClear();
+    sdk.refetch
+      .mockResolvedValueOnce({ ...page, epoch: 2, agent: { workspaceId: 'other' }, entries: [message(6, 'Wrong workspace')] })
+      .mockResolvedValueOnce({ ...page, epoch: 2, gap: true, entries: [message(7, 'Incomplete transcript')] });
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }]]);
+  } finally {
+    stop();
+  }
+});
+
 test('unsubscribe prevents both in-flight and subsequent run updates', async () => {
   const sdk = fakeSdk();
   const listener = vi.fn();
@@ -124,6 +166,110 @@ test('unsubscribe prevents both in-flight and subsequent run updates', async () 
 
   expect(sdk.unsubscribe).toHaveBeenCalledOnce();
   expect(listener).not.toHaveBeenCalled();
+});
+
+test.each([
+  [{ workspaceId: 'other' }, undefined],
+  [{ status: 'running', pendingPermissions: ['permission'] }, { status: 'awaiting-permission' }],
+  [{ activeTurn: 'turn' }, { status: 'running' }],
+  [{ status: 'running' }, { status: 'running' }],
+  [{ status: 'error' }, { status: 'unfinished' }],
+  [{ lastError: 'Failed' }, { status: 'unfinished' }],
+  [{
+    attentionReason: 'finished', lastUserMessageAt: '2026-11-30T12:00:00Z', attentionTimestamp: '2026-11-30T12:01:00Z',
+  }, { status: 'awaiting-reply', completedBetween: {
+    startedAt: '2026-11-30T12:00:00Z', finishedAt: '2026-11-30T12:01:00Z',
+  } }],
+  [{
+    attentionReason: 'finished', lastUserMessageAt: '2026-11-30T12:01:00Z', attentionTimestamp: '2026-11-30T12:00:00Z',
+  }, { status: 'awaiting-reply' }],
+] as const)('reports only verified snapshot state %j', async (changes, observation) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  sdk.refresh.mockResolvedValueOnce({ agent: { ...idle.agent, ...changes,
+    pendingPermissions: 'pendingPermissions' in changes ? [...changes.pendingPermissions] : [],
+  } });
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toEqual(observation ? [[observation]] : []);
+  } finally {
+    stop();
+  }
+});
+
+test.each(['valid', 'stalled', 'wrong epoch'] as const)('reconciles an older whole turn only on a %s page', async state => {
+  const sdk = fakeSdk('host');
+  const listener = vi.fn();
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const olderCursor = { epoch: 1, seq: 10 };
+  sdk.refetch
+    .mockResolvedValueOnce({ ...page, entries: [], startCursor: olderCursor, hasOlder: true })
+    .mockResolvedValueOnce({
+      ...page, epoch: state === 'wrong epoch' ? 2 : 1,
+      startCursor: { epoch: 1, seq: state === 'stalled' ? 10 : 1 },
+      entries: [
+        { turnId: 'done', seqEnd: 1, item: { type: 'user_message', text: 'Approved', messageId: 'reply', clientMessageId: 'reply' } },
+        { turnId: 'done', seqEnd: 2, item: { type: 'user_message', text: 'Uncorrelated', messageId: 'other', clientMessageId: 'reply' } },
+        { turnId: 'done', seqEnd: 3, item: { type: 'assistant_message', text: 'Draft ready' } },
+      ],
+    });
+  const stop = await sdk.adapter.observe(draft, listener, {
+    successfulTurns: () => ['done'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    expect(sdk.refetch).toHaveBeenLastCalledWith({
+      direction: 'before', projection: 'canonical', wholeTurns: true, limit: 50, cursor: olderCursor,
+    });
+    expect(listener.mock.calls).toEqual([
+      ...(state === 'valid' ? [[{
+        status: 'turn-ended', agentId: intent.agentId, turnId: 'done', outcome: 'completed',
+        finalMessage: 'Draft ready', userMessage: 'Approved',
+      }]] : []),
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test('replays a live completion after retrying a failed transcript read and signals subscription loss', async () => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const subscriptionLost = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => [],
+    subscriptionLost,
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    sdk.refetch.mockRejectedValueOnce(new Error('Timeline offline'));
+    sdk.emit({ type: 'turn_started' });
+    sdk.emit({ type: 'turn_completed', turnId: 'done' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'running' }],
+      [{ status: 'turn-succeeded', agentId: intent.agentId, turnId: 'done' }],
+    ]);
+    listener.mockClear();
+    sdk.refetch.mockResolvedValueOnce({
+      agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1,
+      entries: [{ turnId: 'done', seqEnd: 1, item: { type: 'assistant_message', text: 'Result' } }],
+    });
+    sdk.emit({ type: 'permission_resolved' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'done', outcome: 'completed', finalMessage: 'Result' }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+    sdk.emit({ type: 'error' });
+    expect(subscriptionLost).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+  }
 });
 
 test('the regular Paseo host refuses to create a ticket draft session', async () => {

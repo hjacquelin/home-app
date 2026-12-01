@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { PaseoAdapter } from './paseo-adapter.ts';
+import type { PaseoAdapter, WorkspaceAddress } from './paseo-adapter.ts';
 import type { WorkspaceCleanupStore } from './workspace-cleanup-store.ts';
 
 export function registerWorkspaceCleanup(
@@ -10,6 +10,15 @@ export function registerWorkspaceCleanup(
   let stopping = false;
 
   app.get('/api/library/pending-workspace-cleanup', () => ({ pending: store.pending().length }));
+
+  async function archive(paseo: PaseoAdapter, address: WorkspaceAddress) {
+    try {
+      await paseo.archiveWorkspace(address);
+      if (!stopping) store.complete(address);
+    } catch (error) {
+      if (!stopping) app.log.warn({ err: error, ...address }, 'Paseo workspace cleanup will be retried');
+    }
+  }
 
   function retry() {
     if (stopping || inFlight || adapters.length === 0) return;
@@ -25,12 +34,7 @@ export function registerWorkspaceCleanup(
         for (const address of pending) {
           if (stopping) return;
           if (address.hostId !== hostId) continue;
-          try {
-            await paseo.archiveWorkspace(address);
-            if (!stopping) store.complete(address);
-          } catch (error) {
-            if (!stopping) app.log.warn({ err: error, ...address }, 'Paseo workspace cleanup will be retried');
-          }
+          await archive(paseo, address);
         }
       } catch (error) {
         if (!stopping) app.log.warn({ err: error }, 'Paseo is unavailable for workspace cleanup');
