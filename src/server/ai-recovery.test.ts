@@ -218,7 +218,6 @@ it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpubl
     const home = fixture(paseo);
     try {
       const run = await home.launch();
-      paseo.emit(run.agentId, { status: 'awaiting-reply' });
       await home.disconnect();
       const result = {
         version: 1, kind: 'report',
@@ -226,8 +225,17 @@ it.each(['wrong run', 'wrong agent', 'missing agent', 'invalid payload', 'unpubl
         agentId: fault === 'missing agent' ? undefined : fault === 'wrong agent' ? randomUUID() : run.agentId,
         reportMarkdown: fault === 'invalid payload' ? '  ' : 'The brass hinge fits.',
       };
-      writeFileSync(run.resultPath! + '.tmp', JSON.stringify(result));
-      if (fault !== 'unpublished') renameSync(run.resultPath! + '.tmp', run.resultPath!);
+      const path = run.resultPath!;
+      writeFileSync(path + '.tmp', JSON.stringify(result));
+      const publishedAt = statSync(path + '.tmp').mtimeMs;
+      if (fault !== 'unpublished') renameSync(path + '.tmp', path);
+      paseo.emit(run.agentId, {
+        status: 'awaiting-reply',
+        completedBetween: {
+          startedAt: new Date(publishedAt - 5_000).toISOString(),
+          finishedAt: new Date(publishedAt + 5_000).toISOString(),
+        },
+      });
       await home.replayOpen('awaiting-reply');
     } finally {
       await home.close();
