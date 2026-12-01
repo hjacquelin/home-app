@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import Markdown from 'react-markdown';
-import type { WayfinderDocument, WayfinderRun } from '../domain/wayfinder.ts';
+import { childNamePattern, type WayfinderDocument, type WayfinderRun } from '../domain/wayfinder.ts';
 import { runStatuses, SessionLinks } from './ai-reports.tsx';
 
 export function wayfinderPath(runId: string): string {
@@ -21,6 +21,17 @@ export function WayfinderSession({ run }: { run: WayfinderRun }) {
 
 type DocumentResult = WayfinderDocument | { message: string; captureUrl?: string; canRelink?: boolean };
 
+function trackerLink(href: string, mapUrl: string, page: 'map' | 'child' | 'spec'): string | null {
+  if (href.startsWith('#')) return href;
+  if (href === (page === 'child' ? '../map.md' : 'map.md') && page !== 'map') return mapUrl;
+  if (href === 'spec.md' && page === 'map') return mapUrl + '/spec';
+  const path = href.replace(/^\.\//, '');
+  const ticket = path.startsWith('issues/') ? path.slice('issues/'.length) : path;
+  if (!childNamePattern.test(ticket)) return null;
+  if (ticket === path && page !== 'child') return null;
+  return mapUrl + '/child/' + encodeURIComponent(ticket);
+}
+
 export function WayfinderScreen({ id, child, spec }: { id: string; child?: string; spec: boolean }) {
   const [document, setDocument] = useState<DocumentResult | null>(null);
   const [path, setPath] = useState('');
@@ -28,6 +39,7 @@ export function WayfinderScreen({ id, child, spec }: { id: string; child?: strin
   const [error, setError] = useState('');
   const mapUrl = wayfinderPath(id);
   const api = '/api' + mapUrl;
+  const page = child ? 'child' : spec ? 'spec' : 'map';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,15 +73,6 @@ export function WayfinderScreen({ id, child, spec }: { id: string; child?: strin
     }
   }
 
-  function trackerLink(href: string): string | null {
-    if (href.startsWith('#')) return href;
-    if ((child && href === '../map.md') || (spec && href === 'map.md')) return mapUrl;
-    if (!child && !spec && href === 'spec.md') return mapUrl + '/spec';
-    const ticket = /^(?:\.\/)?issues\/([0-9]{2,}-[\p{L}\p{N}_-]+\.md)$/u.exec(href)?.[1] ??
-      (child ? /^(?:\.\/)?([0-9]{2,}-[\p{L}\p{N}_-]+\.md)$/u.exec(href)?.[1] : undefined);
-    return ticket ? mapUrl + '/child/' + encodeURIComponent(ticket) : null;
-  }
-
   if (!document) return <p role="status">Loading Wayfinder…</p>;
   return (
     <>
@@ -82,7 +85,7 @@ export function WayfinderScreen({ id, child, spec }: { id: string; child?: strin
         <article className="report">
           <Markdown skipHtml disallowedElements={['img']} components={{
             a: ({ href, children }) => {
-              const link = href && trackerLink(href);
+              const link = href && trackerLink(href, mapUrl, page);
               return link ? <a href={link}>{children}</a> : <>{children}</>;
             },
           }}>{document.markdown}</Markdown>

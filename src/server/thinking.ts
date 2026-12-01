@@ -3,7 +3,7 @@ import { topicWriteGuard } from './topic-write-guard.ts';
 import type { FastifyInstance } from 'fastify';
 import { thinkingResult } from '../domain/thinking.ts';
 import type { AiOptions } from './ai-runs.ts';
-import type { WorkspaceIntent } from './paseo-adapter.ts';
+import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerThinking(
@@ -15,6 +15,61 @@ export function registerThinking(
   const inFlight = new Map<string, Promise<void>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
+
+  function receiveObservation(launch: LaunchIntent, observation: RunObservation): boolean {
+    const { status } = observation;
+    if (status === 'turn-succeeded') return false;
+    if (status !== 'turn-ended') {
+      thinking.setStatus(launch.id, status);
+      return false;
+    }
+    if (observation.agentId !== launch.agentId || !observation.turnId) return false;
+    if (observation.outcome !== 'completed') {
+      thinking.setStatus(launch.id, 'unfinished');
+      return false;
+    }
+    const result = thinkingResult(observation.finalMessage, launch.id);
+    if (result) return thinking.receive(launch, observation.turnId, result);
+    thinking.setStatus(launch.id, 'awaiting-reply');
+    return false;
+  }
+
+  async function subscribe(launch: LaunchIntent, paseo: AiOptions['paseo']) {
+    let ready = false;
+    let lost = false;
+    const unsubscribe = await paseo.observe(launch, observation => {
+      if (stopping || ready) return;
+      try {
+        if (receiveObservation(launch, observation)) {
+          ready = true;
+          stopObserving(launch.id);
+        }
+      } catch (error) {
+        app.log.error({ err: error, runId: launch.id }, 'Home could not process the Thinking session update');
+      }
+    }, {
+      successfulTurns: () => [],
+      checkedTurns: () => thinking.checkedTurns(launch.id),
+      subscriptionLost: () => {
+        lost = true;
+        stopObserving(launch.id);
+      },
+    });
+    if (ready || lost || stopping) {
+      unsubscribe();
+      return false;
+    }
+    observers.set(launch.id, unsubscribe);
+    return true;
+  }
+
+  async function dispatch(launch: LaunchIntent, paseo: AiOptions['paseo']) {
+    const address = await paseo.launch(launch);
+    if (address.hostId !== launch.hostId || address.workspaceId !== launch.workspaceId || address.agentId !== launch.agentId) {
+      throw new Error('Paseo returned a different session.');
+    }
+    thinking.confirmSession(launch.id);
+  }
 
   function reconcile(run: ReturnType<typeof thinking.pending>[number]) {
     if (!config || !provisionWorkspace || stopping || observers.has(run.id)) return;
@@ -32,54 +87,10 @@ export function registerThinking(
         if (!run.confirmed) await provisionWorkspace(store.ai.workspace(run.topicId)!);
         if (stopping) return;
 
-        let ready = false;
-        let lost = false;
-        const unsubscribe = await paseo.observe(launch, observation => {
-          if (stopping || ready) return;
-          try {
-            const { status } = observation;
-            if (status === 'turn-succeeded') return;
-            if (status !== 'turn-ended') {
-              thinking.setStatus(run.id, status);
-              return;
-            }
-            if (observation.agentId !== run.agentId || !observation.turnId) return;
-            if (observation.outcome !== 'completed') {
-              thinking.setStatus(run.id, 'unfinished');
-              return;
-            }
-            const result = thinkingResult(observation.finalMessage, run.id);
-            if (!result) {
-              thinking.setStatus(run.id, 'awaiting-reply');
-              return;
-            }
-            if (thinking.receive(launch, observation.turnId, result)) {
-              ready = true;
-              stopObserving(run.id);
-            }
-          } catch (error) {
-            app.log.error({ err: error, runId: run.id }, 'Home could not process the Thinking session update');
-          }
-        }, {
-          successfulTurns: () => [],
-          checkedTurns: () => thinking.checkedTurns(run.id),
-          subscriptionLost: () => {
-            lost = true;
-            stopObserving(run.id);
-          },
-        });
-        if (ready || lost || stopping) {
-          unsubscribe();
-          return;
-        }
-        observers.set(run.id, unsubscribe);
-        if (run.confirmed) return;
+        if (!await subscribe(launch, paseo)) return;
+        if (stopping || run.confirmed) return;
         dispatchStarted = true;
-        const address = await paseo.launch(launch);
-        if (address.hostId !== hostId || address.workspaceId !== launch.workspaceId || address.agentId !== run.agentId) {
-          throw new Error('Paseo returned a different session.');
-        }
-        thinking.confirmSession(run.id);
+        await dispatch(launch, paseo);
       } catch (error) {
         stopObserving(run.id);
         if (stopping) return;

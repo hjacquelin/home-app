@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AiOptions } from './ai-runs.ts';
 import type { LaunchIntent, RunObservation, WorkspaceIntent } from './paseo-adapter.ts';
 import { prepareResultDirectory, publishedResult } from './paseo-result-file.ts';
-import { sameCheckout, trackerCheckout, trackerChild, trackerMap, trackerSpec } from './wayfinder-tracker.ts';
+import { sameCheckout, trackerCheckout, trackerChild, trackerMap, trackerSpec, type TrackerCheckout } from './wayfinder-tracker.ts';
 import type { WorkflowStore } from './workflow-store.ts';
 
 export function registerWayfinder(
@@ -11,6 +11,7 @@ export function registerWayfinder(
   validRequestId: (value: unknown) => value is string, config?: AiOptions, provisionWorkspace?: (workspace: WorkspaceIntent) => Promise<void>,
 ) {
   const runs = store.wayfinder;
+  type StoredRun = NonNullable<ReturnType<typeof runs.run>>;
   const observers = new Map<string, () => void>();
   const inFlight = new Map<string, Promise<void>>();
   let stopping = false;
@@ -63,7 +64,53 @@ export function registerWayfinder(
     }
   }
 
-  function reconcile(run: NonNullable<ReturnType<typeof runs.run>>) {
+  async function provision(run: StoredRun, launch: LaunchIntent, paseo: AiOptions['paseo']) {
+    if (run.workspace.topicId === run.topicId && provisionWorkspace) {
+      store.ai.bindWorkspace(run.topicId, launch.hostId);
+      await provisionWorkspace(run.workspace);
+      return;
+    }
+    if (await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
+      throw new Error('Paseo returned a different workspace.');
+    }
+    runs.establishWorkspace(run.id);
+  }
+
+  async function subscribe(launch: LaunchIntent, paseo: AiOptions['paseo']) {
+    if (observers.has(launch.id)) return true;
+    const unsubscribe = await paseo.observe(launch, event => {
+      if (stopping) return;
+      try { observe(launch, event); } catch (error) {
+        app.log.error({ err: error, runId: launch.id }, 'Home could not process the Wayfinder result');
+      }
+    }, {
+      successfulTurns: () => runs.successfulTurns(launch.id),
+      subscriptionLost: () => stopObserving(launch.id),
+    });
+    const status = runs.run(launch.id)?.status;
+    if (stopping || status === 'completed' || status === 'no-map') {
+      unsubscribe();
+      return false;
+    }
+    observers.set(launch.id, unsubscribe);
+    return true;
+  }
+
+  async function dispatch(run: StoredRun, launch: LaunchIntent, paseo: AiOptions['paseo']) {
+    const current = runs.run(run.id);
+    if (!current || current.status === 'completed' || current.status === 'no-map') return;
+    if (!sameCheckout(run.checkout)) {
+      runs.status(run.id, 'reference-unavailable');
+      return;
+    }
+    const address = await paseo.launch(launch);
+    if (address.hostId !== launch.hostId || address.agentId !== launch.agentId || address.workspaceId !== launch.workspaceId) {
+      throw new Error('Paseo returned a different session.');
+    }
+    runs.confirm(run.id);
+  }
+
+  function reconcile(run: StoredRun) {
     if (!config || stopping) return;
     const { paseo } = config;
     const existing = inFlight.get(run.id);
@@ -82,46 +129,10 @@ export function registerWayfinder(
         if (run.hostId && run.hostId !== host) throw new Error('The exploration belongs to another Paseo host.');
         const launch = runs.bind(run, host, run.model ?? await paseo.defaultModel());
         if (stopping) return;
-        if (!run.confirmed && run.workspace.topicId === run.topicId && provisionWorkspace) {
-          store.ai.bindWorkspace(run.topicId, host);
-          await provisionWorkspace(run.workspace);
-        } else if (!run.confirmed) {
-          if (await paseo.createWorkspace(run.workspace) !== launch.workspaceId) {
-            throw new Error('Paseo returned a different workspace.');
-          }
-          runs.establishWorkspace(run.id);
-        }
+        if (!run.confirmed) await provision(run, launch, paseo);
         if (stopping) return;
-        if (!observers.has(run.id)) {
-          const unsubscribe = await paseo.observe(launch, event => {
-            if (stopping) return;
-            try { observe(launch, event); } catch (error) {
-              app.log.error({ err: error, runId: run.id }, 'Home could not process the Wayfinder result');
-            }
-          }, {
-            successfulTurns: () => runs.successfulTurns(run.id),
-            subscriptionLost: () => stopObserving(run.id),
-          });
-          const status = runs.run(run.id)?.status;
-          if (stopping || status === 'completed' || status === 'no-map') {
-            unsubscribe();
-            return;
-          }
-          observers.set(run.id, unsubscribe);
-        }
-        if (!run.confirmed) {
-          const current = runs.run(run.id);
-          if (!current || current.status === 'completed' || current.status === 'no-map') return;
-          if (!sameCheckout(run.checkout)) {
-            runs.status(run.id, 'reference-unavailable');
-            return;
-          }
-          const address = await paseo.launch(launch);
-          if (address.hostId !== host || address.agentId !== launch.agentId || address.workspaceId !== launch.workspaceId) {
-            throw new Error('Paseo returned a different session.');
-          }
-          runs.confirm(run.id);
-        }
+        if (!observers.has(run.id) && !await subscribe(launch, paseo)) return;
+        if (!run.confirmed) await dispatch(run, launch, paseo);
       } catch (error) {
         if (stopping) return;
         runs.status(run.id, 'launch-uncertain');
@@ -130,6 +141,13 @@ export function registerWayfinder(
     }).finally(() => inFlight.delete(run.id));
     inFlight.set(run.id, work);
     return work;
+  }
+
+  function topicWorkspace(topic: NonNullable<ReturnType<typeof store.getTopic>>, project: AiOptions, checkout: TrackerCheckout) {
+    const existing = store.ai.workspace(topic.id);
+    const topicCheckout = trackerCheckout(existing?.repository ?? project.repository);
+    if (topicCheckout?.root !== checkout.root || topicCheckout.identity !== checkout.identity) return undefined;
+    return existing ?? store.ai.reserveWorkspace(topic, project);
   }
 
   if (config) {
@@ -154,11 +172,7 @@ export function registerWayfinder(
       if (!config || !checkout) return reply.code(503).send({ message: 'The Wayfinder tracker is unavailable.' });
       const directory = config.resultDirectory && prepareResultDirectory(config.resultDirectory);
       const project = config.initiativeProjects?.[topicId] ?? config;
-      const existing = store.ai.workspace(topicId);
-      const topicCheckout = trackerCheckout(existing?.repository ?? project.repository);
-      const workspace = topicCheckout?.root === checkout.root && topicCheckout.identity === checkout.identity
-        ? existing ?? store.ai.reserveWorkspace(topic, project)
-        : undefined;
+      const workspace = topicWorkspace(topic, project, checkout);
       const run = runs.begin(id, topicId, capture, checkout, directory, config.model, workspace);
       if (run.sourceCaptureId !== captureId) return reply.code(409).send({ message: 'This request belongs to another Capture.' });
       if (run.status !== 'completed' && run.status !== 'no-map') await reconcile(run);

@@ -82,6 +82,11 @@ test('an accepted plan stays in the Thread after restart', async () => {
     const run = result(paseo, { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' });
     const topicUrl = '/api/topics/' + topic.id;
     expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
+    const other = await save(app, 'A separate project.');
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(other, run.id), payload: { decision: 'accept' },
+    })).statusCode).toBe(404);
+    expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
 
     await app.close();
     app = createApp({ databasePath });
