@@ -329,3 +329,73 @@ test('keeps a removed map link when its proposed replacement already belongs to 
     expect.objectContaining({ id: second, text: 'Second' }),
   ]);
 });
+
+test('retains the configured model and identity after a lost launch response and restart', async () => {
+  const f = await fixture({ tracker: 'separate', model: 'original-model' });
+  const launched = f.paseo.launch.bind(f.paseo);
+  const launch = vi.spyOn(f.paseo, 'launch').mockImplementationOnce(async intent => {
+    await launched(intent);
+    throw new Error('The launch response was lost');
+  });
+  const id = randomUUID();
+  expect((await f.start(id)).json().wayfinder[0]).toMatchObject({ status: 'launch-uncertain', session: null });
+  const initial = launch.mock.calls[0][0];
+  await f.restart();
+  await f.start(id);
+  expect(launch.mock.calls.map(([intent]) => intent)).toEqual([initial, initial]);
+  expect(initial.model).toBe('original-model');
+  expect((await f.current()).wayfinder[0].session).not.toBeNull();
+});
+
+test('does not archive a workspace whose provisioning could not be verified', async () => {
+  const f = await fixture({ tracker: 'separate' });
+  vi.spyOn(f.paseo, 'createWorkspace').mockResolvedValue('different-workspace');
+  const id = randomUUID();
+  expect((await f.start(id)).json().wayfinder[0].status).toBe('launch-uncertain');
+  f.write(mapPath, mapText);
+  expect((await f.relink(id, mapPath)).statusCode).toBe(204);
+  await f.request('POST', '/archive');
+  expect((await f.request('DELETE', '')).statusCode).toBe(204);
+  await f.restart();
+  expect(f.paseo.archivedWorkspaces).toEqual([]);
+  expect(f.paseo.launches).toHaveLength(0);
+});
+
+test('keeps reference-unavailable visible when Paseo returns to waiting', async () => {
+  const f = await fixture();
+  await f.start();
+  const run = f.paseo.launches[0];
+  f.paseo.emit(run.agentId, {
+    status: 'turn-ended', agentId: run.agentId, turnId: 'missing-map', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: run.id, kind: 'wayfinder_map', path: mapPath }),
+  }, { status: 'awaiting-reply' });
+  expect((await f.current()).wayfinder[0].status).toBe('reference-unavailable');
+  f.write(mapPath, mapText);
+  f.paseo.emit(run.agentId, {
+    status: 'turn-ended', agentId: run.agentId, turnId: 'found-map', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: run.id, agentId: run.agentId, kind: 'wayfinder_map', path: mapPath }),
+  });
+  expect((await f.current()).wayfinder[0].status).toBe('completed');
+});
+
+test('reports a missing request ID without reserving or launching a workspace', async () => {
+  const f = await fixture();
+  const response = await f.request('POST', '/captures/' + f.captureId + '/wayfinder');
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toEqual({ message: 'Wayfinder request ID is invalid.' });
+  expect((await f.current()).wayfinder).toBeUndefined();
+  expect(f.paseo.workspaces).toEqual([]);
+});
+
+test('accepts a Unicode map slug with a spaced heading and a nested child filename', async () => {
+  const f = await fixture();
+  const path = '.scratch/plan_東京-2/map.md';
+  f.write(path, 'Notes before the heading\r\n#   探索 α   \r\nLabels:\twayfinder:map\t\r\n');
+  f.write('.scratch/plan_東京-2/issues/100-探索_2.md', '# Child 100');
+  const id = randomUUID();
+  await f.start(id);
+  expect((await f.relink(id, path)).statusCode).toBe(204);
+  expect((await f.current()).thread.at(-1)).toMatchObject({ text: '探索 α' });
+  expect((await f.doc(id, '?child=' + encodeURIComponent('100-探索_2.md'))).json().markdown).toBe('# Child 100');
+});
+
