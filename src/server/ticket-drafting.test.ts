@@ -208,14 +208,14 @@ test('Home fails closed when the Paseo adapter cannot isolate ticket drafts', as
   }
 });
 
-function draftLifecycleFixture(draft: FakePaseo, persistent = false) {
+function draftLifecycleFixture(draft: FakePaseo, persistent = false, mappedProject = true) {
   const repository = mkdtempSync(join(tmpdir(), 'home-draft-lifecycle-'));
   const tracker = join(repository, 'docs', 'agents');
   mkdirSync(tracker, { recursive: true });
   writeFileSync(join(tracker, 'issue-tracker.md'),
     '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md');
   const open = () => createApp({ databasePath: persistent ? join(repository, 'home.sqlite') : ':memory:', ai: { paseo: new FakePaseo(), repository,
-    draftHost: { paseo: draft, projects: { [repository]: { repository: '/draft/gate' } } },
+    draftHost: { paseo: draft, projects: mappedProject ? { [repository]: { repository: '/draft/gate' } } : {} },
   } });
   let app = open();
   return {
@@ -286,6 +286,19 @@ test.each([
     ...repair, number: String(index + 1).padStart(2, '0'), slug: 'repair-' + (index + 1),
   })) }],
   ['duplicate slug', { tickets: [repair, { ...paint, slug: repair.slug }] }],
+  ['skipped ticket number', { tickets: [{ ...repair, number: '02' }] }],
+  ['overlong slug', { tickets: [{ ...repair, slug: 'a'.repeat(81) }] }],
+  ['uppercase slug', { tickets: [{ ...repair, slug: 'Repair' }] }],
+  ['empty slug component', { tickets: [{ ...repair, slug: 'gate--repair' }] }],
+  ['path separator in slug', { tickets: [{ ...repair, slug: 'gate/repair' }] }],
+  ['overlong ticket body', { tickets: [{ ...repair, markdown: repair.markdown.padEnd(24_001, 'x') }] }],
+  ['approval command from an older revision', { approvalCommand: approvalFor([paint]) }],
+  ['missing Status metadata', { tickets: [{ ...repair, markdown: repair.markdown.replace('Status:', 'State:') }] }],
+  ['missing Blocked by metadata', { tickets: [{ ...repair, markdown: repair.markdown.replace('Blocked by:', 'Dependencies:') }] }],
+  ['Status only in the body', { tickets: [{ ...repair, markdown: repair.markdown.replace('Status:', '## Details\nStatus:') }] }],
+  ['zero dependency', { tickets: [repair, { ...paint, markdown: paint.markdown.replace('01', '00') }] }],
+  ['unpadded dependency', { tickets: [repair, { ...paint, markdown: paint.markdown.replace('01', '1') }] }],
+  ['dependency with unrelated suffix', { tickets: [repair, { ...paint, markdown: paint.markdown.replace('01', '01x') }] }],
   ['extra text before the title', { tickets: [{ ...repair, markdown: 'Draft\n' + repair.markdown }] }],
   ['duplicate status after inline hashes', { tickets: [{
     ...repair, markdown: repair.markdown + '\nRationale ## scope\n\nStatus: ready-for-agent\n',
@@ -401,7 +414,7 @@ test.each([
   }
 });
 
-test('returns 404 when the Initiative is deleted during draft host verification', async () => {
+test.each(['archived', 'deleted'] as const)('does not draft when the Initiative is %s during host verification', async state => {
   const checking = Promise.withResolvers<void>();
   const verified = Promise.withResolvers<string>();
   const draft = new class extends FakePaseo {
@@ -416,9 +429,11 @@ test('returns 404 when the Initiative is deleted during draft host verification'
     const drafting = Promise.resolve(app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' }));
     await checking.promise;
     await app.inject({ method: 'POST', url: url + '/archive' });
-    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
+    if (state === 'deleted') expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
     verified.resolve('isolated-host');
-    expect((await drafting).statusCode).toBe(404);
+    const rejected = await drafting;
+    expect(rejected.statusCode).toBe(state === 'deleted' ? 404 : 409);
+    if (state === 'deleted') expect(rejected.json()).toEqual({ message: 'Initiative not found.' });
     expect(draft.launches).toEqual([]);
   } finally {
     verified.resolve('isolated-host');
@@ -464,6 +479,111 @@ test('retains the dedicated draft workspace when tickets are published before th
     await expect.poll(() => draft.archivedWorkspaces).toEqual([workspaceId]);
   } finally {
     response.resolve();
+    await close();
+  }
+});
+
+test('publishes the maximum allowed proposal with padded numbers and bounded ticket content', async () => {
+  const draft = isolatedDraft();
+  const { app, startInitiative, repository, close } = draftLifecycleFixture(draft);
+  try {
+    const url = await startInitiative();
+    expect((await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+    const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+    const first = { ...repair, slug: 'a'.repeat(78) + '-1', markdown: repair.markdown.padEnd(24_000, 'x') };
+    const last = {
+      number: '99', slug: 'finish-gate',
+      markdown: '# Finish the gate\n\n**Status:** ready-for-agent\n**Blocked by:** 01,98\n\n## Details\nStatus: notes only\n',
+    };
+    const tickets = [
+      first,
+      ...Array.from({ length: 97 }, (_, index) => ({
+        ...repair, number: String(index + 2).padStart(2, '0'), slug: 'repair-' + (index + 2),
+      })),
+      last,
+    ];
+    const command = approvalFor(tickets);
+    turn(JSON.stringify({ ...proposal(tickets), approvalCommand: command }).padEnd(128_000));
+    turn(null, command);
+    const report = await app.inject(reportUrl);
+    expect(report.statusCode).toBe(200);
+    expect(report.json().text).toBe('Published 99 implementation tickets.');
+    expect(readdirSync(join(repository, folder))).toHaveLength(99);
+    for (const [index, ticket] of [[0, first], [98, last]] as const) {
+      const file = await app.inject(reportUrl + '/tickets/' + index);
+      expect(file.statusCode).toBe(200);
+      expect(file.body).toBe(ticket.markdown);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test.each(['identical', 'different content', 'extra file', 'missing file'] as const)(
+  'handles an approved draft retry when the tracker contains %s',
+  async existing => {
+    const draft = isolatedDraft();
+    const { app, startInitiative, repository, close } = draftLifecycleFixture(draft);
+    try {
+      const url = await startInitiative();
+      expect((await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+      const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+      const target = join(repository, folder);
+      mkdirSync(target, { recursive: true });
+      const previous = existing === 'different content' ? '# Do not replace this file\n' : repair.markdown;
+      if (existing !== 'missing file') writeFileSync(join(target, '01-repair.md'), previous);
+      if (existing === 'extra file') writeFileSync(join(target, 'notes.md'), 'Do not delete these notes.');
+      turn(JSON.stringify(proposal([repair])));
+      expect((await app.inject(reportUrl)).statusCode).toBe(404);
+
+      turn(null, approvalFor([repair]));
+      const report = await app.inject(reportUrl);
+      if (existing === 'identical') {
+        expect(report.statusCode).toBe(200);
+        expect(report.json()).toMatchObject({
+          text: 'Published 1 implementation ticket.',
+          tickets: [{ label: '01-repair.md', href: reportUrl + '/tickets/0' }],
+        });
+      } else {
+        expect(report.statusCode).toBe(404);
+      }
+      if (existing === 'missing file') expect(readdirSync(target)).toEqual([]);
+      else expect(readFileSync(join(target, '01-repair.md'), 'utf8')).toBe(previous);
+      if (existing === 'extra file') expect(readFileSync(join(target, 'notes.md'), 'utf8')).toBe('Do not delete these notes.');
+    } finally {
+      await close();
+    }
+  },
+);
+
+test.each([
+  { name: 'no isolated project mapping', mapped: false, instructions: null,
+    message: 'Configure an isolated draft checkout for the Initiative repository.' },
+  { name: 'missing tracker instructions', mapped: true, instructions: null },
+  { name: 'remote tracker with a local-path example', mapped: true,
+    instructions: '# Issue tracker: GitHub\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md' },
+  { name: 'local tracker with an unsupported layout', mapped: true,
+    instructions: '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/tickets/<NN>-<slug>.md' },
+  { name: 'local tracker mentioned only in body text', mapped: true,
+    instructions: 'Example heading: # Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md' },
+  { name: 'local tracker heading with extra text', mapped: true,
+    instructions: '# Issue tracker: Local Markdown or remote\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md' },
+])('does not start a Paseo draft with $name', async ({ mapped, instructions, message }) => {
+  const draft = isolatedDraft();
+  const { app, startInitiative, repository, close } = draftLifecycleFixture(draft, false, mapped);
+  try {
+    const url = await startInitiative();
+    const tracker = join(repository, 'docs/agents/issue-tracker.md');
+    if (instructions === null) rmSync(tracker);
+    else writeFileSync(tracker, instructions);
+    const rejected = await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' });
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json()).toEqual({
+      message: message ?? 'Set up a supported local Markdown tracker in the Initiative repository before drafting.',
+    });
+    expect(draft.workspaces).toEqual([]);
+    expect(draft.launches).toEqual([]);
+  } finally {
     await close();
   }
 });
