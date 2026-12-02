@@ -69,3 +69,33 @@ Start with 09 on the shared AI/API fixtures while the independent UI and Wayfind
 For each slice, run its existing Vitest tests with the new assertions, then run mutation checks scoped to the affected source files with the existing runner config and cache. Use comparable focused runs before and after the slice, recording exact commands, revision, selected files, per-status counts and representative IDs. Repeat targeted checks for unstable outcomes. Track confirmed kills and the tested denominator separately as results land. If the combined evidence falls short, pick additional tested survivors before spending another full run. Keep coverage under observation when tests reach previously uncovered mutants.
 
 On the next integrated candidate, regenerate Vitest coverage, check Health with the existing thresholds, and rerun the build and browser suite. Have the parent run one complete cached mutation check from the primary checkout with the unchanged project-wide scope and a fresh report path. Use that report to recalculate both acceptance thresholds before resolving 08.
+
+## Follow-up verification for `4e4e6a2`
+
+Tickets 09–15 are resolved. Their merged changes add or strengthen tests and leave production code unchanged.
+
+- Fresh V8 coverage passed all 234 Vitest tests and measured 84.57% lines and 78.47% branches. The report is `.fallow/cleanup-followup-coverage/coverage-final.json`.
+- Fallow Health exited 0 with zero findings across 1,195 functions under the existing thresholds. The report is `.fallow/cleanup-followup-health.json`.
+- The build and all 27 Playwright scenarios passed with installed Chrome.
+- The project-wide Vitest mutation run completed with zero pending, sampled-out, baseline-failure, or runtime-error results. Fallow reused 326 results and stored 4,752. The run took 3 h 33 min 56 s.
+
+```powershell
+npm test -- --maxWorkers=4 --coverage '--coverage.include=src/**/*.{ts,tsx}' --coverage.reporter=json --coverage.reporter=text-summary --coverage.reportsDirectory=.fallow/cleanup-followup-coverage
+fallow health --coverage .fallow/cleanup-followup-coverage/coverage-final.json --format json --output-file .fallow/cleanup-followup-health.json
+npm run test:e2e -- --workers=4
+npm run test:mutation -- --format json --output-file .fallow/mutation/cleanup-followup.json
+```
+
+| Report status | Count |
+| --- | ---: |
+| Total | 6,685 |
+| Killed | 3,710 |
+| Survived | 1,368 |
+| Timeout | 196 |
+| Flaky | 24 |
+| No coverage | 975 |
+| Pruned | 412 |
+
+Confirmed kills rose from **66.8536% to 70.0264%** (`3710 / 5298`). Fallow's built-in score was 74.0614%. Mutant coverage rose to **84.4572%**, above the **59.5374%** floor. The full reports contain the same 6,685 mutant IDs. Of the prior survivors, 187 became confirmed kills. Another 77 previously uncovered mutants became kills, while 19 former kills timed out.
+
+The confirmed kill gate still needs **529 additional kills** at the current tested count. The largest survivor groups are Home navigation (206), Wayfinder server flows (117), AI Runs (106), and draft validation (80). The Fastify API and AI Runs account for 84 of the 196 timeouts. Ticket 08 remains open.
