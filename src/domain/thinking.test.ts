@@ -5,10 +5,10 @@ const runId = 'thinking-run';
 const proposal = { version: 1, runId, kind: 'plan', text: 'Measure the gap.' };
 
 test.each([
-  { kind: 'task', text: 'Measure the gap.', owner: 'ai' },
-  { kind: 'task', text: 'Measure the gap.', owner: 'user' },
-  { kind: 'completion', text: 'The gap is measured.', taskId: 'task-1' },
-])('decodes a Thinking $kind proposal with its associated fields', result => {
+  { title: 'AI task', result: { kind: 'task', text: 'Measure the gap.', owner: 'ai' } },
+  { title: 'user task', result: { kind: 'task', text: 'Measure the gap.', owner: 'user' } },
+  { title: 'completion', result: { kind: 'completion', text: 'The gap is measured.', taskId: 'task-1' } },
+])('decodes a Thinking $title proposal with its associated fields', ({ result }) => {
   expect(thinkingResult(JSON.stringify({ version: 1, runId, ...result }), runId)).toEqual(result);
 });
 
