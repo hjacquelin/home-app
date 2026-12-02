@@ -82,6 +82,52 @@ test('thinking can start with a focused question and only shares explicitly sele
   }
 });
 
+test('invalid Thinking results leave the Thread unchanged and cannot be accepted', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'Choose a latch for the gate.');
+    const url = '/api/topics/' + topic.id;
+    const runId = randomUUID();
+    expect((await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: runId } })).statusCode).toBe(202);
+    const run = paseo.launches[0];
+    const plan = { version: 1, runId, kind: 'plan', text: 'Measure the gap.' };
+    const invalidMessages = [
+      '{',
+      'null',
+      '42',
+      JSON.stringify({ ...plan, version: 2 }),
+      JSON.stringify({ ...plan, runId: randomUUID() }),
+      JSON.stringify({ ...plan, text: 42 }),
+      JSON.stringify({ ...plan, text: '   ' }),
+      JSON.stringify({ ...plan, kind: 'reflection' }),
+      JSON.stringify({ ...plan, kind: 'task', owner: 'someone else' }),
+      JSON.stringify({ ...plan, kind: 'completion', taskId: 42 }),
+      JSON.stringify({ ...plan, kind: 'completion', taskId: '' }),
+    ];
+    for (const finalMessage of invalidMessages) {
+      paseo.emit(run.agentId, {
+        agentId: run.agentId, status: 'turn-ended', outcome: 'completed', turnId: randomUUID(), finalMessage,
+      });
+      const reopened = (await app.inject(url)).json<Topic>();
+      expect(reopened.thinking, finalMessage).toMatchObject([{ id: runId, status: 'awaiting-reply', result: null }]);
+      expect(reopened.thread).toEqual(topic.thread);
+    }
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(topic, runId), payload: { decision: 'accept' },
+    })).statusCode).toBe(409);
+
+    const text = 'x'.repeat(24_000 - JSON.stringify({ ...plan, text: '' }).length);
+    result(paseo, { kind: 'plan', text });
+    const [ready] = (await app.inject(url)).json<Topic>().thinking!;
+    expect(ready.status).toBe('ready');
+    expect(ready.result?.kind).toBe('plan');
+    expect(ready.result?.text.length).toBe(text.length);
+  } finally {
+    await app.close();
+  }
+});
+
 test('an accepted plan stays in the Thread after restart', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'home-thinking-'));
   const databasePath = join(directory, 'home.sqlite');
@@ -89,28 +135,61 @@ test('an accepted plan stays in the Thread after restart', async () => {
   let app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
   try {
     const topic = await save(app, 'Fix the gate before winter.');
-    await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } });
-    const run = result(paseo, { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' });
     const topicUrl = '/api/topics/' + topic.id;
-    expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
+    const captureUrl = topicUrl + '/captures';
+    const withRelated = (await app.inject({
+      method: 'POST', url: captureUrl,
+      payload: { text: 'The latch also sticks.', requestId: randomUUID() },
+    })).json<Topic>();
+    const relatedCapture = withRelated.captures[1];
+    const withNote = (await app.inject({
+      method: 'POST', url: topicUrl + '/notes',
+      payload: { kind: 'reflection', text: 'The gate shifted in wet weather.', requestId: randomUUID() },
+    })).json<Topic>();
+    expect(withNote.thread).toContainEqual(expect.objectContaining({ kind: 'reflection', text: 'The gate shifted in wet weather.' }));
+    const plan = { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' };
+    const requestId = randomUUID();
+    const start = (url: string, payload: object) => app.inject({ method: 'POST', url, payload });
+    const launched = await start(thinkingUrl(topic), { requestId });
+    expect(launched.statusCode).toBe(202);
+    expect(launched.json<Topic>().thinking).toMatchObject([
+      { id: requestId, captureId: topic.captures[0].id, status: 'running' },
+    ]);
+    expect((await start(captureUrl + '/' + relatedCapture.id + '/thinking', { requestId })).statusCode).toBe(409);
+    const run = result(paseo, plan);
     const other = await save(app, 'A separate project.');
+    expect((await start(thinkingUrl(other), { requestId })).statusCode).toBe(409);
+    expect((await start(thinkingUrl(topic), { requestId, includedTopicIds: [other.id] })).statusCode).toBe(409);
     expect((await app.inject({
       method: 'POST', url: decisionUrl(other, run.id), payload: { decision: 'accept' },
     })).statusCode).toBe(404);
-    expect((await app.inject(topicUrl)).json<Topic>().thread).toHaveLength(1);
 
     await app.close();
     app = createApp({ databasePath });
+    const pending = (await app.inject(topicUrl)).json<Topic>();
+    expect(pending.thread).toEqual(withNote.thread);
+    expect(pending.thinking).toMatchObject([
+      { id: run.id, captureId: topic.captures[0].id, status: 'ready', result: plan },
+    ]);
     const approved = await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
     });
     expect(approved.statusCode).toBe(200);
     await app.close();
     app = createApp({ databasePath });
-    expect((await app.inject(topicUrl)).json<Topic>().thread).toMatchObject([
-      { kind: 'original-capture' },
-      { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.', sourceCaptureId: topic.captures[0].id },
+    const reopened = (await app.inject(topicUrl)).json<Topic>();
+    expect(reopened.captures).toEqual(withRelated.captures);
+    expect(reopened.thinking ?? []).toHaveLength(0);
+    expect(reopened.thread).toMatchObject([
+      ...withNote.thread,
+      { ...plan, sourceCaptureId: topic.captures[0].id },
     ]);
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'decline' },
+    })).statusCode).toBe(409);
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
+    })).json<Topic>().thread).toEqual(reopened.thread);
   } finally {
     await app.close();
     rmSync(directory, { recursive: true });

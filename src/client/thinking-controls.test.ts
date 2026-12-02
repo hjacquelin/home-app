@@ -36,6 +36,18 @@ test('only actionable Thinking results expose explicit approval and decline', as
     approve.click();
     decline.click();
     expect(onDecision.mock.calls).toEqual([['run', 'accept'], ['run', 'decline']]);
+
+    withThinking.thread = [
+      { kind: 'task', id: 'other-task', owner: 'user', status: 'open', text: 'Paint the gate.', createdAt: '', completedAt: null },
+      { kind: 'task', id: 'hinge-task', owner: 'user', status: 'open', text: 'Measure the old hinge.', createdAt: '', completedAt: null },
+    ];
+    await render({ kind: 'completion', taskId: 'hinge-task', text: 'The hinge is 60 mm wide.' });
+    const taskLink = container.querySelector('a[href="#task-hinge-task"]');
+    expect(taskLink?.textContent).toBe('Measure the old hinge.');
+    expect(container.querySelector('a[href="#task-other-task"]')).toBeNull();
+    expect(container.textContent).toContain('The hinge is 60 mm wide.');
+    expect(container.querySelector('button')?.textContent).toBe('Accept completion');
+    expect(onDecision).toHaveBeenCalledTimes(2);
   } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();
