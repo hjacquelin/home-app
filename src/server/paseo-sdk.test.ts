@@ -87,6 +87,26 @@ test('replays a durably completed turn after the subscription reconnects', async
   }
 });
 
+test.each(['subscription_restored', 'replacement'])('reconciles %s without recovery callbacks', async event => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    listener.mockClear();
+    sdk.refresh.mockResolvedValueOnce({ agent: { ...idle.agent, status: 'running' } });
+    sdk.emit({ type: event });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'running' }]]);
+
+    sdk.emit({ type: 'error' });
+    sdk.emit({ type: 'turn_started' });
+    expect(listener.mock.calls).toEqual([[{ status: 'running' }], [{ status: 'unfinished' }]]);
+  } finally {
+    stop();
+  }
+});
+
 test('discards an idle snapshot overtaken by a permission request and reports cancellation', async () => {
   const sdk = fakeSdk();
   const listener = vi.fn();
@@ -273,6 +293,52 @@ test.each([true, false])('replays forward pages only when the cursor advances (%
       ...(advances ? [[{
         status: 'turn-ended', agentId: intent.agentId, turnId: 'new-turn', outcome: 'completed', finalMessage: 'Complete answer',
       }]] : []),
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  { history: 'continues in the same epoch', tailEpoch: 1, gap: false, keepForward: true },
+  { history: 'switches to a new epoch', tailEpoch: 2, gap: false, keepForward: false },
+  { history: 'contains a gap during catch-up', tailEpoch: 1, gap: true, keepForward: false },
+])('selects correlated replies when history $history', async ({ tailEpoch, gap, keepForward }) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const successfulTurns = ['seed'];
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const reply = (turnId: string, seqEnd: number, text: string) => ({
+    turnId, seqEnd, item: { type: 'assistant_message', text },
+  });
+  sdk.refetch.mockResolvedValueOnce({
+    ...page, endCursor: { epoch: 1, seq: 10 }, entries: [reply('seed', 10, 'Previous report')],
+  });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => successfulTurns,
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    successfulTurns.splice(0, 1, 'forward', 'tail');
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, endCursor: { epoch: 1, seq: 20 }, hasNewer: gap, entries: [reply('forward', 20, 'Forward report')],
+    });
+    if (gap) sdk.refetch.mockResolvedValueOnce({ ...page, gap: true, entries: [] });
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, epoch: tailEpoch, endCursor: { epoch: tailEpoch, seq: 32 },
+      entries: [reply('unrelated', 30, 'Unrelated reply'), reply('tail', 31, 'Tail report')],
+    });
+
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      ...(keepForward ? [[{
+        status: 'turn-ended', agentId: intent.agentId, turnId: 'forward', outcome: 'completed', finalMessage: 'Forward report',
+      }]] : []),
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'tail', outcome: 'completed', finalMessage: 'Tail report' }],
       [{ status: 'awaiting-reply' }],
     ]);
   } finally {

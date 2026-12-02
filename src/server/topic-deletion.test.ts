@@ -254,6 +254,10 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
     paseo.connected = true;
     app = createApp(options);
     expect(await pending()).toEqual({ pending: 1 });
+    // The restarted worker tries the owning host before its periodic retry.
+    await setImmediate();
+    expect(paseo.attempts).toEqual([{ hostId, workspaceId }]);
+    expect(await pending()).toEqual({ pending: 1 });
     await expect.poll(() => paseo.archivedWorkspaces, { timeout: 5_000 }).toEqual([workspaceId]);
     expect(await pending()).toEqual({ pending: 1 });
     await expect.poll(pending, { timeout: 5_000 }).toEqual({ pending: 0 });

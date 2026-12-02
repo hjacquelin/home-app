@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { linkSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -290,7 +290,13 @@ it.each(['hard-linked', 'oversized', 'invalid UTF-8'] as const)('leaves a task o
     await home.close();
   }
 });
-it.each([true, false])('recovers an offline sidecar only when the completed turn includes its publication time (%s)', async withinTurn => {
+it.each([
+  { publication: 'before the turn', offset: -1_000, accepted: false },
+  { publication: 'at the start', offset: 0, accepted: true },
+  { publication: 'during the turn', offset: 5_000, accepted: true },
+  { publication: 'at completion', offset: 10_000, accepted: true },
+  { publication: 'after completion', offset: 11_000, accepted: false },
+])('recovers an offline sidecar published $publication according to the completed turn window', async ({ offset, accepted }) => {
   const paseo = new FakePaseo();
   const home = fixture(paseo);
   try {
@@ -299,18 +305,22 @@ it.each([true, false])('recovers an offline sidecar only when the completed turn
     writeFileSync(run.resultPath!, JSON.stringify({
       version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'Verified offline result.',
     }));
-    const time = statSync(run.resultPath!).mtimeMs;
+    const start = Date.parse('2026-11-30T12:00:00Z');
+    const published = new Date(start + offset);
+    utimesSync(run.resultPath!, published, published);
     paseo.emit(run.agentId, {
       status: 'awaiting-reply',
       completedBetween: {
-        startedAt: new Date(time + (withinTurn ? -5_000 : 1_000)).toISOString(),
-        finishedAt: new Date(time + 5_000).toISOString(),
+        startedAt: new Date(start).toISOString(),
+        finishedAt: new Date(start + 10_000).toISOString(),
       },
     });
-    if (withinTurn) {
-      await home.restart();
-      expect(await home.pending()).toMatchObject([{ id: run.id, text: 'Verified offline result.' }]);
-      expect(await home.task()).toMatchObject({ status: 'done', run: { id: run.id, status: 'completed' } });
+    if (accepted) {
+      for (let replay = 0; replay < 2; replay++) {
+        await home.restart();
+        expect(await home.pending()).toMatchObject([{ id: run.id, text: 'Verified offline result.', reviewedAt: null }]);
+        expect(await home.task()).toMatchObject({ status: 'done', run: { id: run.id, status: 'completed' } });
+      }
     } else {
       await home.replayOpen('awaiting-reply');
     }
