@@ -23,6 +23,33 @@ afterEach(async () => {
 });
 
 describe('Capture inbox', () => {
+  it('keeps API responses out of caches and limits browser writes to Home', async () => {
+    const app = openApp(':memory:');
+    const save = (site?: string) => app.inject({
+      method: 'POST',
+      url: '/api/captures',
+      headers: site ? { 'sec-fetch-site': site } : undefined,
+      payload: { requestId: randomUUID(), text: 'Check the garden gate' },
+    });
+
+    for (const site of ['cross-site', 'same-site']) {
+      const blocked = await save(site);
+      expect(blocked.statusCode).toBe(403);
+      expect(blocked.headers['cache-control']).toBe('no-store');
+    }
+
+    const readLibrary = () => app.inject({ url: '/api/library', headers: { 'sec-fetch-site': 'cross-site' } });
+    const library = await readLibrary();
+    expect(library.statusCode).toBe(200);
+    expect(library.headers['cache-control']).toBe('no-store');
+    expect(library.json().captures).toEqual([]);
+
+    expect((await save('same-origin')).statusCode).toBe(201);
+    expect((await save()).statusCode).toBe(201);
+    expect((await readLibrary()).json().captures).toHaveLength(2);
+    expect((await app.inject('/missing-asset')).headers['cache-control']).toBeUndefined();
+  });
+
   it('saves a fragment, returns its Topic, and reopens it under Library after a restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'home-capture-'));
     temporaryDirectories.push(directory);
