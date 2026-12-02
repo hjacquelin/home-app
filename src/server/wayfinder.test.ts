@@ -76,13 +76,18 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
       expect.objectContaining({ sourceCaptureId: captureId, text: 'Same title', id: run.id }),
     ]);
     const documentUrl = '/api/wayfinder/' + run.id + '/document';
+    const captureUrl = '/topics/' + topic.id + '#capture-' + captureId;
+    const relink = (path: unknown, id = run.id) =>
+      app.inject({ method: 'POST', url: '/api/wayfinder/' + id + '/relink', payload: { path } });
     const map = (await app.inject(documentUrl)).json();
     expect(map.markdown).toContain('[Child]');
-    expect(map.captureUrl).toBe('/topics/' + topic.id + '#capture-' + captureId);
+    expect(map.captureUrl).toBe(captureUrl);
     expect(map.hasSpec).toBe(true);
     expect((await app.inject(documentUrl + '?child=01-child.md')).json().markdown).toBe('# Child');
     expect((await app.inject(documentUrl + '?spec=1')).json().markdown).toBe('# Exploration Spec');
     expect((await app.inject(documentUrl + '?child=../map.md')).statusCode).toBe(404);
+    expect((await relink('.scratch/actual/map.md', randomUUID())).statusCode).toBe(404);
+    expect((await relink('.scratch/decoy/map.md')).statusCode).toBe(409);
     const outside = join(directory, 'outside');
     mkdirSync(outside);
     writeFileSync(join(outside, '01-child.md'), '# Private');
@@ -90,19 +95,36 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
     renameSync(issues, issues + '-saved');
     symlinkSync(outside, issues, 'junction');
     expect((await app.inject(documentUrl + '?child=01-child.md')).statusCode).toBe(404);
+    rmSync(issues);
+    renameSync(issues + '-saved', issues);
     expect(paseo.launches).toHaveLength(1);
     renameSync(join(tracker, '.scratch/actual'), join(tracker, '.scratch/moved'));
-    expect((await app.inject(documentUrl)).statusCode).toBe(404);
-    const relink = (path: string) => app.inject({ method: 'POST', url: '/api/wayfinder/' + run.id + '/relink', payload: { path } });
+    const movedMarkdown = '# Relocated exploration\n\nLabels: wayfinder:map\n\n[Child](issues/01-child.md)';
+    write('.scratch/moved/map.md', movedMarkdown);
+    const unavailable = await app.inject(documentUrl);
+    expect(unavailable.statusCode).toBe(404);
+    expect(unavailable.json()).toMatchObject({ captureUrl, canRelink: true });
+    await app.inject({ method: 'POST', url: topicUrl + '/archive' });
+    expect((await app.inject(documentUrl)).json()).toMatchObject({ captureUrl, canRelink: false });
+    expect((await relink('.scratch/moved/map.md')).statusCode).toBe(409);
+    await app.inject({ method: 'POST', url: topicUrl + '/restore' });
     write('.scratch/unlabeled/map.md', '# Same title\n\nOrdinary tracker notes');
     expect((await relink('.scratch/unlabeled/map.md')).statusCode).toBe(400);
     expect((await relink('.scratch\\moved\\map.md')).statusCode).toBe(204);
-    expect((await app.inject(documentUrl)).json().markdown).toContain('[Child]');
+    expect((await app.inject(documentUrl)).json()).toEqual({ markdown: movedMarkdown, captureUrl, hasSpec: true });
+    expect((await app.inject(documentUrl + '?child=01-child.md')).json()).toMatchObject({ markdown: '# Child', captureUrl });
+    expect((await app.inject(topicUrl)).json().thread.filter((entry: { kind: string }) => entry.kind === 'wayfinder-map')).toEqual([
+      expect.objectContaining({ sourceCaptureId: captureId, text: 'Relocated exploration', id: run.id }),
+    ]);
     renameSync(join(tracker, '.scratch/moved/map.md'), join(tracker, '.scratch/moved/old.md'));
     write('.scratch/moved/map.md', '# Same title\n\nLabels: wayfinder:map');
     expect((await app.inject(documentUrl)).statusCode).toBe(404);
+    rmSync(join(tracker, '.scratch/moved/map.md'));
+    renameSync(join(tracker, '.scratch/moved/old.md'), join(tracker, '.scratch/moved/map.md'));
     renameSync(tracker, tracker + '-old');
-    write('.scratch/moved/map.md', '# Same title\n\nLabels: wayfinder:map');
+    // Keep the map file itself intact while replacing the checkout that owns it.
+    mkdirSync(join(tracker, '.scratch'), { recursive: true });
+    renameSync(join(tracker + '-old', '.scratch/moved'), join(tracker, '.scratch/moved'));
     expect((await app.inject(documentUrl)).statusCode).toBe(404);
   } finally {
     await app.close();
@@ -139,6 +161,67 @@ test('Wayfinder waits through unrelated or unusable results and records an expli
     expect(await status()).toBe('reference-unavailable');
     deliver({ kind: 'no_map' });
     expect(await status()).toBe('no-map');
+    mkdirSync(join(tracker, '.scratch', 'effort'), { recursive: true });
+    writeFileSync(join(tracker, '.scratch', 'effort', 'map.md'), '# Effort\nLabels: wayfinder:map\n');
+    expect((await app.inject({
+      method: 'POST', url: '/api/wayfinder/' + run.id + '/relink', payload: { path: '.scratch/effort/map.md' },
+    })).statusCode).toBe(409);
+  } finally {
+    await app.close();
+    rmSync(tracker, { recursive: true, force: true });
+  }
+});
+
+test('Wayfinder relinks only to a readable tracker map with a heading and standalone label', async () => {
+  const tracker = mkdtempSync(join(tmpdir(), 'home-wayfinder-'));
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: tracker } });
+  try {
+    const topic = (await app.inject({
+      method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() },
+    })).json();
+    const launch = await app.inject({
+      method: 'POST', url: '/api/topics/' + topic.id + '/captures/' + topic.captures[0].id + '/wayfinder',
+      payload: { requestId: randomUUID() },
+    });
+    expect(launch.statusCode).toBe(202);
+    const run = paseo.launches[0]!;
+    const effort = join(tracker, '.scratch', 'étude');
+    const map = join(effort, 'map.md');
+    const validPath = '.scratch/étude/map.md';
+    const validMap = '# Étude\r\nLabels:  wayfinder:map  \r\n\r\nNotes\r\n';
+    mkdirSync(effort, { recursive: true });
+    const relink = (path: unknown) =>
+      app.inject({ method: 'POST', url: '/api/wayfinder/' + run.id + '/relink', payload: { path } });
+
+    writeFileSync(join(effort, 'notes.md'), validMap);
+    expect((await relink('.scratch/étude/notes.md')).statusCode).toBe(400);
+    expect((await relink(1)).statusCode).toBe(400);
+    expect((await relink(validPath)).statusCode).toBe(400);
+    const largestMap = validMap + 'x'.repeat(512_000 - Buffer.byteLength(validMap));
+    const invalidMaps = [
+      ['a label without a heading', 'Labels: wayfinder:map\n'],
+      ['a heading embedded in prose', 'See # Étude\nLabels: wayfinder:map\n'],
+      ['a label embedded in prose', '# Étude\nLook for Labels: wayfinder:map\n'],
+      ['a label with a suffix', '# Étude\nLabels: wayfinder:map-other\n'],
+      ['a label value on the next line', '# Étude\nLabels:\nwayfinder:map\n'],
+      ['invalid UTF-8', Buffer.concat([Buffer.from(validMap), Buffer.from([0xff])])],
+      ['an oversized map', largestMap + 'x'],
+    ] as const;
+    for (const [description, markdown] of invalidMaps) {
+      writeFileSync(map, markdown);
+      expect((await relink(validPath)).statusCode, description).toBe(400);
+    }
+
+    writeFileSync(map, largestMap);
+    expect((await relink(validPath)).statusCode).toBe(204);
+    const document = await app.inject('/api/wayfinder/' + run.id + '/document');
+    expect(document.statusCode).toBe(200);
+    expect(document.json()).toEqual({
+      markdown: largestMap,
+      captureUrl: '/topics/' + topic.id + '#capture-' + topic.captures[0].id,
+      hasSpec: false,
+    });
   } finally {
     await app.close();
     rmSync(tracker, { recursive: true, force: true });
