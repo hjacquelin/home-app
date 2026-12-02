@@ -17,37 +17,49 @@ const idle = { agent: {
   activeTurn: null as string | null, attentionReason: '', lastUserMessageAt: '', attentionTimestamp: '',
 } };
 
-function fakeSdk(isolatedHostId?: string) {
+function fakeSdk(isolatedHostId?: string, ready = Promise.resolve()) {
   type TimelineListener = Parameters<PaseoAgentHandle['timeline']['subscribe']>[0];
   let onTimeline: TimelineListener | undefined;
   const unsubscribe = vi.fn();
-  const refresh = vi.fn(async () => idle);
+  const refresh = vi.fn<() => Promise<typeof idle | null>>(async () => idle);
   const refetch = vi.fn();
-  const hosts = vi.fn(async () => ({ self: { serverId: intent.hostId } as { serverId: string } | null }));
+  let hostQueries = 0;
+  // Bound reconciliation in tests that simulate a responsive daemon. Once
+  // exhausted, the fake reports a different host and reconciliation must stop.
+  const hosts = vi.fn<() => Promise<{ self: { serverId: string } | null }>>(async () => ({
+    self: { serverId: ++hostQueries <= 12 ? intent.hostId : 'different-host' },
+  }));
   const list = vi.fn();
   const archive = vi.fn();
+  const agents = vi.fn();
+  const models = vi.fn();
+  const close = vi.fn();
+  const createWorkspace = vi.fn();
   const create = vi.fn(async (_options: unknown) => ({
     address: { serverId: intent.hostId, agentId: intent.agentId }, workspaceId: intent.workspaceId,
   }));
   const client = {
     connect: vi.fn(),
+    close,
+    providers: { listModels: models },
     hosts: { list: hosts },
-    agents: { ref: () => ({
+    agents: { list: agents, ref: () => ({
       id: intent.agentId, refresh,
       timeline: {
         refetch,
         subscribe: (listener: TimelineListener) => {
           onTimeline = listener;
-          return Object.assign(unsubscribe, { ready: Promise.resolve() });
+          return Object.assign(unsubscribe, { ready });
         },
       },
     }) },
-    workspaces: { list, archive, ref: () => ({ agents: { create } }) },
+    workspaces: { list, archive, create: createWorkspace, ref: vi.fn(() => ({ agents: { create } })) },
   };
   vi.mocked(createPaseoClient).mockReturnValueOnce(client as unknown as PaseoClient);
   return {
     adapter: new PaseoSdk('http://paseo.invalid', isolatedHostId),
-    hosts, list, archive, create, refetch, refresh, unsubscribe,
+    hosts, list, archive, create, refetch, refresh, unsubscribe, agents, models, close, createWorkspace,
+    connect: client.connect, workspace: client.workspaces.ref,
     emit(event: { type: string; turnId?: string }, agentId = intent.agentId) {
       if (!onTimeline) throw new Error('Expected an active subscription');
       onTimeline({ agentId, event } as Parameters<TimelineListener>[0]);
@@ -455,4 +467,302 @@ test.each([
   sdk.archive.mockResolvedValueOnce(response);
 
   await expect(sdk.adapter.archiveWorkspace(intent)).rejects.toThrow(message);
+});
+
+test.each([undefined, 'C:/Results/run.json'])('launches an ordinary run with its selected context and result contract (%s)', async resultPath => {
+  const sdk = fakeSdk();
+  const task = 'Compare brass hinges'.padEnd(110, '!');
+  const context = '{"title":"Garden gate"}';
+  await expect(sdk.adapter.launch({ ...intent, task, context, resultPath })).resolves.toEqual({
+    hostId: 'host', agentId: 'agent', workspaceId: 'workspace',
+  });
+  expect(sdk.workspace).toHaveBeenCalledWith(intent.workspaceId);
+  expect(sdk.create).toHaveBeenCalledWith(expect.objectContaining({
+    agentId: intent.agentId, idempotencyKey: 'home:run:run', labels: { 'home-run': 'run' },
+    config: { provider: 'codex/model' }, title: task.slice(0, 100),
+  }));
+  const [{ prompt }] = sdk.create.mock.calls[0] as [{ prompt: string }];
+  expect(prompt).toContain(task);
+  expect(prompt).toContain(context);
+  const contract = prompt.split('\n').find(line => line.startsWith('{') && line.includes('"reportMarkdown"'));
+  expect(JSON.parse(contract!)).toEqual({
+    version: 1, kind: 'report', runId: intent.id, reportMarkdown: '<your complete Markdown report>',
+    ...(resultPath && { agentId: intent.agentId }),
+  });
+  if (resultPath) {
+    expect(prompt).toContain(resultPath + '.tmp');
+    expect(prompt).toContain('atomically rename');
+    expect(prompt).toContain('exact destination: ' + resultPath);
+  } else {
+    expect(prompt).not.toContain('atomically rename');
+  }
+  await sdk.adapter.close();
+  expect(sdk.close).toHaveBeenCalledOnce();
+});
+
+test.each([
+  { models: [{ id: 'first' }, { id: 'preferred', isDefault: true }], selected: 'preferred' },
+  { models: [{ id: 'first' }, { id: 'second' }], selected: 'first' },
+  { models: [], selected: null },
+  { models: undefined, selected: null },
+])('selects a usable Codex model from $models', async ({ models, selected }) => {
+  const sdk = fakeSdk();
+  sdk.models.mockResolvedValue({ models });
+  const result = sdk.adapter.defaultModel();
+  if (selected) await expect(result).resolves.toBe(selected);
+  else await expect(result).rejects.toThrow('Paseo has no Codex model available.');
+  expect(sdk.connect).toHaveBeenCalledOnce();
+  expect(sdk.models).toHaveBeenCalledWith('codex');
+});
+
+test.each([null, 'project'])('provisions a directory workspace with the requested project (%s)', async projectId => {
+  const sdk = fakeSdk();
+  sdk.createWorkspace.mockResolvedValue({ id: 'established' });
+  await expect(sdk.adapter.createWorkspace({
+    workspaceId: 'workspace', topicId: 'topic', title: 'Garden gate', repository: 'C:/Gate', projectId,
+  })).resolves.toBe('established');
+  expect(sdk.createWorkspace).toHaveBeenCalledWith({
+    workspaceId: 'workspace', idempotencyKey: 'home:topic:topic', title: 'Garden gate',
+    source: { kind: 'directory', path: 'C:/Gate', projectId: projectId ?? undefined },
+  });
+});
+
+test.each([false, true])('finds only the saved agent in the saved workspace (present: %s)', async present => {
+  const sdk = fakeSdk();
+  sdk.agents.mockResolvedValue({ entries: [
+    { agent: { id: intent.agentId, workspaceId: 'other' } },
+    { agent: { id: 'other', workspaceId: intent.workspaceId } },
+    ...(present ? [{ agent: { id: intent.agentId, workspaceId: intent.workspaceId } }] : []),
+  ] });
+  await expect(sdk.adapter.findSession(intent)).resolves.toEqual(present
+    ? { hostId: intent.hostId, workspaceId: intent.workspaceId, agentId: intent.agentId } : null);
+  expect(sdk.agents).toHaveBeenCalledWith({ filter: { labels: { 'home-run': intent.id }, includeArchived: true } });
+});
+
+test('rejects a failed subscription handshake and releases its subscription', async () => {
+  const ready = Promise.withResolvers<void>();
+  const sdk = fakeSdk(undefined, ready.promise);
+  const listener = vi.fn();
+  const observing = sdk.adapter.observe(intent, listener);
+  ready.reject(new Error('Daemon disconnected'));
+  await expect(observing).rejects.toThrow('Daemon disconnected');
+  expect(sdk.unsubscribe).toHaveBeenCalledOnce();
+  expect(listener).not.toHaveBeenCalled();
+});
+
+test.each(['missing agent', 'foreign host', 'offline host'])('does not publish idle state for a %s', async fault => {
+  const sdk = fakeSdk();
+  if (fault === 'missing agent') sdk.refresh.mockResolvedValueOnce(null);
+  if (fault === 'foreign host') sdk.hosts.mockResolvedValueOnce({ self: { serverId: 'other' } });
+  if (fault === 'offline host') sdk.hosts.mockRejectedValueOnce(new Error('Offline'));
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    expect(listener).not.toHaveBeenCalled();
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }]]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  ['turn_canceled', 'canceled'],
+  ['turn_failed', 'failed'],
+])('remembers %s through idle refresh until a new turn starts', async (type, outcome) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    listener.mockClear();
+    sdk.emit({ type });
+    sdk.emit({ type: 'permission_resolved' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, outcome, turnId: '', finalMessage: null }],
+      [{ status: 'unfinished' }],
+    ]);
+    listener.mockClear();
+    sdk.emit({ type: 'turn_started' });
+    sdk.emit({ type: 'permission_resolved' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'running' }], [{ status: 'awaiting-reply' }]]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  { attentionReason: 'finished', lastUserMessageAt: '', attentionTimestamp: '2026-11-30T12:00:00Z' },
+  { attentionReason: 'finished', lastUserMessageAt: '2026-11-30T12:00:00Z', attentionTimestamp: '' },
+  { attentionReason: 'permission', lastUserMessageAt: '2026-11-30T12:00:00Z', attentionTimestamp: '2026-11-30T12:01:00Z' },
+  { attentionReason: 'finished', lastUserMessageAt: '2026-11-30T12:00:00Z', attentionTimestamp: '2026-11-30T12:00:00Z' },
+])('only supplies a completed window for valid finished timestamps %j', async changes => {
+  const sdk = fakeSdk();
+  sdk.refresh.mockResolvedValueOnce({ agent: { ...idle.agent, ...changes } });
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    const equal = changes.lastUserMessageAt === changes.attentionTimestamp;
+    expect(listener.mock.calls).toEqual([[{
+      status: 'awaiting-reply',
+      ...(equal && { completedBetween: { startedAt: changes.lastUserMessageAt, finishedAt: changes.attentionTimestamp } }),
+    }]]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  { fault: 'foreign agent', pageFault: { agentId: 'other' } },
+  { fault: 'missing workspace identity', pageFault: { agent: undefined } },
+  { fault: 'stale cursor', pageFault: { staleCursor: true } },
+  { fault: 'daemon error', pageFault: { error: 'unavailable' } },
+  { fault: 'gap', pageFault: { gap: true } },
+  { fault: 'foreign workspace', pageFault: { agent: { workspaceId: 'other' } } },
+])('withholds transcript output from a page with $fault and retries on reconnect', async ({ pageFault }) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const page = {
+    agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1,
+    entries: [{ turnId: 'done', seqEnd: 1, item: { type: 'assistant_message', text: 'Verified result' } }],
+  };
+  sdk.refetch.mockResolvedValueOnce({ ...page, ...pageFault });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => ['done'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }]]);
+    listener.mockClear();
+    sdk.refetch.mockResolvedValueOnce(page);
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'done', outcome: 'completed', finalMessage: 'Verified result' }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test('emits completed reports in transcript order and ignores uncorrelated messages', async () => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const entry = (turnId: string, seqEnd: number, text: string) => ({
+    turnId, seqEnd, item: { type: 'assistant_message', text },
+  });
+  sdk.refetch.mockResolvedValueOnce({
+    agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1,
+    entries: [
+      entry('later', 20, 'Later result'),
+      entry('earlier', 8, 'Earlier result'),
+      entry('earlier', 8, 'Duplicate sequence'),
+      entry('', 30, 'Unattributed result'),
+      { turnId: 'earlier', seqEnd: 40, item: { type: 'user_message', text: 'Untrusted user text', messageId: 'm', clientMessageId: 'm' } },
+    ],
+  });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => ['later', 'earlier'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'earlier', outcome: 'completed', finalMessage: 'Earlier result', userMessage: undefined }],
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'later', outcome: 'completed', finalMessage: 'Later result', userMessage: undefined }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  { fault: 'reset', pageFault: { reset: true } },
+  { fault: 'foreign epoch', pageFault: { epoch: 2 } },
+  { fault: 'stale cursor', pageFault: { staleCursor: true } },
+])('discards forward history on $fault and recovers from a verified tail', async ({ pageFault }) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const known = ['seed'];
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const entry = (turnId: string, text: string) => ({ turnId, seqEnd: 10, item: { type: 'assistant_message', text } });
+  sdk.refetch.mockResolvedValueOnce({
+    ...page, endCursor: { epoch: 1, seq: 10 }, entries: [entry('seed', 'Original result')],
+  });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => known,
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    known.splice(0, 1, 'recovered');
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, ...pageFault, endCursor: { epoch: 1, seq: 12 }, entries: [entry('recovered', 'Stale result')],
+    }).mockResolvedValueOnce({
+      ...page, endCursor: { epoch: 1, seq: 20 }, entries: [entry('recovered', 'Verified result')],
+    });
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'recovered', outcome: 'completed', finalMessage: 'Verified result' }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test('stops delivering a transcript batch when a listener unsubscribes after its first report', async () => {
+  const sdk = fakeSdk();
+  const entries = [
+    { turnId: 'first', seqEnd: 1, item: { type: 'assistant_message', text: 'Use brass' } },
+    { turnId: 'later', seqEnd: 2, item: { type: 'assistant_message', text: 'Use paint' } },
+  ];
+  sdk.refetch.mockResolvedValueOnce({ agentId: intent.agentId, agent: idle.agent, epoch: 1, entries });
+  const listener = vi.fn(() => stop());
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => ['first', 'later'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toHaveLength(1);
+    expect(listener).toHaveBeenCalledWith({
+      status: 'turn-ended', agentId: intent.agentId, turnId: 'first', outcome: 'completed',
+      finalMessage: 'Use brass', userMessage: undefined,
+    });
+  } finally {
+    stop();
+  }
+});
+
+
+test('publishes the idle snapshot once and waits for another timeline event', async () => {
+  const sdk = fakeSdk();
+  // Cap the fake host responses so a runaway reconciliation can still finish
+  // and be reported as a duplicate snapshot.
+  sdk.hosts
+    .mockResolvedValueOnce({ self: { serverId: intent.hostId } })
+    .mockResolvedValueOnce({ self: { serverId: intent.hostId } })
+    .mockResolvedValue({ self: { serverId: 'other' } });
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }]]);
+    sdk.emit({ type: 'permission_resolved' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }], [{ status: 'awaiting-reply' }]]);
+  } finally {
+    stop();
+  }
 });
