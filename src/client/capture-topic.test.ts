@@ -61,9 +61,13 @@ async function open(path: string) {
   await interact(() => root.render(createElement(App)));
 }
 
-function button(name: string) {
-  const found = Array.from(document.querySelectorAll('button'))
+function findButton(name: string) {
+  return Array.from(document.querySelectorAll('button'))
     .find(element => (element.getAttribute('aria-label') ?? element.textContent) === name);
+}
+
+function button(name: string) {
+  const found = findButton(name);
   expect(found, name).toBeDefined();
   return found!;
 }
@@ -144,6 +148,16 @@ test('renames a Topic and saves a Reflection and related Capture in its Thread',
   expect(thread()).toContain('Moss on the north side');
 });
 
+// Report links use native browser navigation, which jsdom does not implement.
+async function openReport(section: string, href: string, title: string) {
+  const link = document.querySelector<HTMLAnchorElement>(section + ' a[href="' + href + '"]');
+  expect(link?.textContent).toBe(title);
+  await interact(() => {
+    history.pushState(null, '', link!.href);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+
 test('keeps an Archived Topic readable through restore and requires confirmation for deletion', async () => {
   const saved = await capture();
   const path = '/topics/' + saved.json().id;
@@ -152,10 +166,24 @@ test('keeps an Archived Topic readable through restore and requires confirmation
   expect(button('Rename').disabled).toBe(true);
   expect(thread()).toContain('Measure the gate');
   await follow('/home');
+  await follow('/library');
+  expect(document.querySelector('main')?.textContent).toContain('No Captures yet.');
+  await follow('/home');
   await follow('/library/archived');
+  expect(document.querySelector('h1')?.textContent).toBe('Archived');
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('[role="status"]')).toBeNull();
+  expect(document.querySelector('main')?.textContent).not.toContain('No Archived Topics.');
   await follow(path);
   await click('Restore');
   expect(button('Rename').disabled).toBe(false);
+  expect(findButton('Delete permanently')).toBeUndefined();
+  await follow('/home');
+  await follow('/library/archived');
+  expect(document.querySelector('main')?.textContent).toContain('No Archived Topics.');
+  await follow('/home');
+  await follow('/library');
+  await follow(path);
   await click('Archive');
   vi.stubGlobal('confirm', () => false);
   await click('Delete permanently');
@@ -176,19 +204,105 @@ test('opens the next task from Home Focus and marks it done in the Thread', asyn
   await enter('#topic-edit', 'Measure the hinges');
   await click('Save task');
   const task = document.querySelector('.timeline .task')!;
+  expect(findButton('Run with AI')).toBeUndefined();
   await follow('/home');
   expect(document.querySelector('.active-topic')?.textContent).toContain('Next task');
   await follow(path + '#' + task.id);
   expect(document.activeElement?.id).toBe(task.id);
   await click('Mark done for Measure the hinges');
   expect(thread()).toContain('You · Done');
+  expect(findButton('Mark done for Measure the hinges')).toBeUndefined();
   await follow('/home');
   expect(document.querySelector('.active-topic')?.textContent).not.toContain('Next task');
+});
+
+test('opens a completed AI report from its Thread and returns there after review', async () => {
+  const saved = await capture();
+  const path = '/topics/' + saved.json().id;
+  await open(path);
+  await add('Add a task');
+  await enter('#topic-edit', 'Compare hinges');
+  const owner = document.querySelector<HTMLSelectElement>('#task-owner')!;
+  await act(() => {
+    owner.value = 'ai';
+    owner.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('Save task');
+  expect(thread()).toContain('AI · Open');
+  await click('Run with AI');
+  await click('Start AI task');
+  expect(findButton('Run with AI')).toBeUndefined();
+  const { id, agentId } = paseo.launches[0];
+  paseo.emit(agentId, {
+    agentId, status: 'turn-ended', outcome: 'completed', turnId: 'report',
+    finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'report', reportMarkdown: '**Use brass.**' }),
+  });
+
+  await follow('/home');
+  await openReport('.review-queue', '/reports/' + id, 'Compare hinges');
+  expect(document.querySelector('article strong')?.textContent).toBe('Use brass.');
+  expect(document.querySelector('main a[href="/home"]')?.textContent).toBe('Back to Home');
+  await follow('/home');
+  await follow('/library');
+  await follow(path);
+  expect(thread()).toContain('AI · Done');
+  expect(thread()).toContain('Awaiting review');
+  expect(findButton('Mark done for Compare hinges')).toBeUndefined();
+  await openReport('[aria-label="Thread"]', '/reports/' + id + '/from-topic', 'Compare hinges');
+  expect(document.querySelector('article strong')?.textContent).toBe('Use brass.');
+  expect(document.querySelector('main a[href="' + path + '"]')?.textContent).toBe('Back to Topic');
+  await click('Mark as reviewed');
+  expect(location.pathname).toBe(path);
+  expect(thread()).toContain('Reviewed');
+  await follow('/home');
+  expect(document.querySelector('a[href="/reports/' + id + '"]')).toBeNull();
+});
+
+test('retries an unconfirmed Takeaway save without adding a duplicate to the Thread', async () => {
+  const saved = await capture();
+  const path = '/topics/' + saved.json().id;
+  const fetchFromServer = fetch;
+  const { promise: saveResponse, resolve: releaseSave } = Promise.withResolvers<void>();
+  let loseResponse = true;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api' + path + '/notes' && init?.method === 'POST' && loseResponse) {
+      loseResponse = false;
+      const response = respond(url, init).then(async () => {
+        await saveResponse;
+        return new Response(null, { status: 503 });
+      });
+      requests.push(response);
+      return response;
+    }
+    return fetchFromServer(url, init);
+  });
+  await open(path);
+  await add('Save a takeaway');
+  expect(button('Save takeaway').disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  const wording = 'Brass lasts longer outdoors.';
+  await enter('#topic-edit', wording);
+  await act(() => button('Save takeaway').click());
+  expect(button('Saving…').disabled).toBe(true);
+  expect(button('Cancel').disabled).toBe(true);
+  await interact(() => releaseSave());
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Try again.');
+  expect(document.querySelector<HTMLTextAreaElement>('#topic-edit')?.value).toBe(wording);
+  await click('Save takeaway');
+  expect(document.querySelector('.notice')?.textContent).toBe('Takeaway saved.');
+  expect(thread()?.split(wording)).toHaveLength(2);
 });
 
 test('shows a load error when a Topic is missing', async () => {
   await open('/topics/' + randomUUID());
   expect(document.querySelector('[role="alert"]')?.textContent).toBe('Home couldn’t load this Topic.');
+  expect(thread()).toBeUndefined();
+});
+
+test('returns Home for an unrecognized path beneath a Topic URL', async () => {
+  const saved = await capture();
+  await open('/topics/' + saved.json().id + '/details');
+  expect(document.querySelector('h1')?.textContent).toBe('Home');
   expect(thread()).toBeUndefined();
 });
 
