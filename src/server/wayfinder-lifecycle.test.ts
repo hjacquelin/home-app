@@ -398,4 +398,3 @@ test('accepts a Unicode map slug with a spaced heading and a nested child filena
   expect((await f.current()).thread.at(-1)).toMatchObject({ text: '探索 α' });
   expect((await f.doc(id, '?child=' + encodeURIComponent('100-探索_2.md'))).json().markdown).toBe('# Child 100');
 });
-

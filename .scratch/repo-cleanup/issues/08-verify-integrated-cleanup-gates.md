@@ -110,7 +110,7 @@ The Home and Thread DOM tests cover report polling, route and action behavior, e
 
 The reports are `cleanup-home-depth.json`, `cleanup-home-depth-polling.json`, `cleanup-topic-editor-depth.json`, and `cleanup-thread-depth.json` in `.fallow/mutation/`. This comparison includes the earlier 20 navigation kills. All 260 Vitest tests passed with two workers, measured Health exited 0, and the build passed. A prior four-worker run hit the five-second timeout in a ticket-drafting test.
 
-The Thinking form and results tests cover failed context loading, duplicate submit protection, pending session links, and explicit proposal approval. `.fallow/mutation/cleanup-thinking-ui-depth.json` records 23 former survivors and five previously uncovered mutants killed. One previously uncovered mutant survived, and 85 prior kills stayed killed. These changes close another 23.2 of the gap.
+The Thinking form and results tests cover failed context loading, duplicate submit protection, pending session links, and explicit proposal approval. `.fallow/mutation/cleanup-thinking-ui-depth.json` records 23 former survivors and five previously uncovered mutants killed. One previously uncovered mutant survived, and 85 prior kills stayed killed. Fallow marked the report partial because this ticket was edited during the run. Pending a clean recheck, the affected outcomes are outside the strict scoped comparison below.
 
 ### Integrated scoped evidence at `e124874`
 
@@ -119,3 +119,9 @@ The Wayfinder, Drafting, and AI Recovery test branches were merged into the inte
 The matched-ID comparison in `.fallow/cleanup-depth-evidence/integrated-scoped-comparison.json` combines the client and agent reports against `cleanup-followup.json`. It records 338 former survivors, 138 previously uncovered mutants, and four former timeouts now killed. Another 22 uncovered mutants received tested outcomes. The 480 additional kills and 160 additional tested mutants close 352 of the 528.4 gap before rounding. All 614 explicitly rerun prior kills in the comparison stayed killed. The remaining gap estimate is 176.4. The complete project-wide run will establish the actual rate.
 
 The next client slice covers report links, Markdown rendering, and review queue retries. The complete scoped run at `.fallow/mutation/cleanup-ai-report-ui-depth.json` adds 19 confirmed kills and six tested mutants, closing another 14.2 of the gap.
+
+### Second scoped follow-up
+
+The report parser and result-file tests cover fenced envelopes, request correlation, exact sizes, UTF-8, and publication windows. The complete report at `.fallow/mutation/cleanup-report-result-depth.json` records 28 additional kills across matching IDs and five more tested mutants. The test snapshot `f86394f` passed 383 Vitest tests with 87.41% line coverage and 83.39% branch coverage. Measured Health exited 0, and the build passed. All 27 Chromium scenarios passed in this verification cycle.
+
+The integration at `90fbc7e` adds Usage Review and workflow persistence tests, a second Wayfinder pass, Fastify API tests, and Capture and reminder interaction tests. Native rechecks confirmed 16 Usage Review and workflow kills and 41 Wayfinder kills. The strict comparison in `.fallow/cleanup-depth-evidence/latest-scoped-comparison.json` measured 556 additional kills across matched IDs and 183 additional tested mutants. That closes 409.6 of the initial gap before rounding. Pending scoped confirmations and the complete project-wide run will determine the final rate.
