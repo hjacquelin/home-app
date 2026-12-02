@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { linkSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -42,7 +42,7 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
       });
       runUrl = topicUrl + '/tasks/' + added.json().thread.at(-1).id + '/runs';
       await app.inject({ method: 'POST', url: runUrl });
-      return paseo.launches[0];
+      return paseo.launches.at(-1)!;
     },
     async archive() {
       return app.inject({ method: 'POST', url: topicUrl + '/archive' });
@@ -375,6 +375,80 @@ it('waits for dispatch when an unfinished AI run is actively recovering', async 
     expect(paseo.archivedWorkspaces).toEqual([run.workspaceId]);
   } finally {
     retryResponse.resolve();
+    await home.close();
+  }
+});
+
+it.each(['directory', 'large valid report', 'no completion window', 'completed with no transcript', 'empty turn ID'] as const)(
+  'handles a published result with %s',
+  async scenario => {
+    const paseo = new FakePaseo();
+    const home = fixture(paseo);
+    try {
+      const run = await home.launch();
+      const path = run.resultPath!;
+      const text = scenario === 'large valid report' ? 'é'.repeat(40_000) : 'Verified hinge report.';
+      const result = JSON.stringify({ version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: text });
+      if (scenario === 'directory') mkdirSync(path);
+      else writeFileSync(path, result);
+      const time = statSync(path).mtimeMs;
+      if (scenario === 'completed with no transcript' || scenario === 'empty turn ID') {
+        paseo.emit(run.agentId, {
+          status: 'turn-ended', agentId: run.agentId, turnId: scenario === 'empty turn ID' ? '' : 'completed',
+          outcome: 'completed', finalMessage: null,
+        });
+      } else {
+        paseo.emit(run.agentId, {
+          status: 'awaiting-reply',
+          ...(scenario !== 'no completion window' && { completedBetween: {
+            startedAt: new Date(time - 5000).toISOString(),
+            finishedAt: new Date(time + 5000).toISOString(),
+          } }),
+        });
+      }
+      if (scenario === 'large valid report' || scenario === 'completed with no transcript') {
+        expect(await home.pending()).toMatchObject([{ id: run.id, text }]);
+        expect(await home.task()).toMatchObject({ status: 'done', run: { status: 'completed' } });
+      } else {
+        await home.replayOpen('awaiting-reply');
+      }
+    } finally {
+      await home.close();
+    }
+  },
+);
+
+it('unsubscribes after a report and releases outstanding observations when Home closes', async () => {
+  const paseo = new class extends FakePaseo {
+    subscriptions = new Set<string>();
+    closes = 0;
+    override async observe(...args: Parameters<FakePaseo['observe']>) {
+      const stop = await super.observe(...args);
+      const [{ agentId }] = args;
+      this.subscriptions.add(agentId);
+      return () => {
+        this.subscriptions.delete(agentId);
+        return stop();
+      };
+    }
+    override async close() { this.closes++; }
+  }();
+  const home = fixture(paseo);
+  try {
+    const first = await home.launch();
+    expect(paseo.subscriptions).toEqual(new Set([first.agentId]));
+    paseo.emit(first.agentId, {
+      status: 'turn-ended', agentId: first.agentId, turnId: 'done', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, kind: 'report', runId: first.id, reportMarkdown: 'Use brass.' }),
+    });
+    expect(await home.pending()).toMatchObject([{ id: first.id, text: 'Use brass.' }]);
+    expect(paseo.subscriptions.size).toBe(0);
+    await home.launch();
+    expect(paseo.subscriptions.size).toBe(1);
+    await home.disconnect();
+    expect(paseo.closes).toBe(1);
+    expect(paseo.subscriptions.size).toBe(0);
+  } finally {
     await home.close();
   }
 });

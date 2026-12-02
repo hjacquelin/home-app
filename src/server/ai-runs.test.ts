@@ -217,3 +217,94 @@ it('rolls back the report when task completion fails and accepts a later retry',
     await app.close();
   }
 });
+
+it.each([
+  { fault: 'missing Topic', status: 404, message: 'Task not found.' },
+  { fault: 'missing task', status: 404, message: 'Task not found.' },
+  { fault: 'other Topic’s task', status: 404, message: 'Task not found.' },
+  { fault: 'missing Paseo configuration', status: 503, message: 'Paseo is not configured.' },
+  { fault: 'non-array context', status: 400, message: 'Choose valid Topics to include.' },
+  { fault: 'missing included Topic', status: 404, message: 'An included Topic was not found.' },
+  { fault: 'archived included Topic', status: 409, message: 'Restore the included Topics before using them as AI context.' },
+])('rejects a run with $fault before dispatch', async ({ fault, status, message }) => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ...(fault !== 'missing Paseo configuration' && { ai: { paseo, repository: 'C:/Home' } }) });
+  try {
+    const { runUrl, topicUrl } = await addTask(app, 'ai', 'Compare hinges');
+    const other = await addTask(app, 'ai', 'Compare paint');
+    let url = runUrl;
+    let payload: { includedTopicIds: unknown } | undefined;
+    switch (fault) {
+      case 'missing Topic': url = runUrl.replace(topicUrl, '/api/topics/' + randomUUID()); break;
+      case 'missing task': url = topicUrl + '/tasks/' + randomUUID() + '/runs'; break;
+      case 'other Topic’s task': url = other.runUrl.replace(other.topicUrl, topicUrl); break;
+      case 'non-array context': payload = { includedTopicIds: other.topicUrl.split('/').at(-1) }; break;
+      case 'missing included Topic': payload = { includedTopicIds: [randomUUID()] }; break;
+      case 'archived included Topic':
+        expect((await app.inject({ method: 'POST', url: other.topicUrl + '/archive' })).statusCode).toBe(200);
+        payload = { includedTopicIds: [other.topicUrl.split('/').at(-1)] };
+        break;
+    }
+    const response = await app.inject({ method: 'POST', url, payload });
+    expect(response.statusCode).toBe(status);
+    expect(response.json()).toEqual({ message });
+    expect(paseo.workspaces).toEqual([]);
+    expect(paseo.launches).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
+it.each([
+  { repository: 'C:/Other', projectId: 'home' },
+  { repository: 'C:/Home', projectId: 'another-project' },
+])('preserves the Topic workspace after its configuration changes to %j', async changed => {
+  const paseo = new FakePaseo();
+  const initiativeProjects: Record<string, { repository: string; projectId: string }> = {};
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: 'C:/Home', projectId: 'home', initiativeProjects } });
+  try {
+    const first = await addTask(app, 'ai', 'Compare hinges');
+    expect((await app.inject({ method: 'POST', url: first.runUrl })).statusCode).toBe(202);
+    const second = await addTask(app, 'ai', 'Compare paint', first.topicUrl);
+    initiativeProjects[first.topicUrl.split('/').at(-1)!] = changed;
+
+    const rejected = await app.inject({ method: 'POST', url: second.runUrl });
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json()).toEqual({ message: 'This Topic already has a Paseo workspace in a different project.' });
+    expect(paseo.workspaces).toHaveLength(1);
+    expect(paseo.launches).toHaveLength(1);
+  } finally {
+    await app.close();
+  }
+});
+
+it('keeps an archived report available and preserves its unread state until restoration', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: 'C:/Home', model: 'configured-model' } });
+  try {
+    const { runUrl, topicUrl } = await addTask(app, 'ai', 'Compare hinges');
+    expect((await app.inject({ method: 'POST', url: runUrl })).statusCode).toBe(202);
+    const { id, agentId, model } = paseo.launches[0];
+    expect(model).toBe('configured-model');
+    paseo.emit(agentId, {
+      status: 'turn-ended', agentId, turnId: 'report', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, runId: id, agentId, kind: 'report', reportMarkdown: 'Use brass.' }),
+    });
+    const reportUrl = '/api/reports/' + id;
+    const review = (url: string) => app.inject({ method: 'POST', url: url + '/review' });
+    const missing = await review('/api/reports/' + randomUUID());
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toEqual({ message: 'Report not found.' });
+
+    expect((await app.inject({ method: 'POST', url: topicUrl + '/archive' })).statusCode).toBe(200);
+    expect((await app.inject(reportUrl)).json()).toMatchObject({ topicArchived: true, reviewedAt: null, text: 'Use brass.' });
+    expect((await review(reportUrl)).statusCode).toBe(409);
+    expect((await app.inject(reportUrl)).json().reviewedAt).toBeNull();
+
+    expect((await app.inject({ method: 'POST', url: topicUrl + '/restore' })).statusCode).toBe(200);
+    expect((await review(reportUrl)).statusCode).toBe(204);
+    expect((await app.inject(reportUrl)).json()).toMatchObject({ topicArchived: false, reviewedAt: expect.any(String) });
+  } finally {
+    await app.close();
+  }
+});
