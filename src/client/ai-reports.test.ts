@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AiReport } from '../domain/ai.ts';
-import { ReportScreen } from './ai-reports.tsx';
+import { HomeReviewQueue, ReportScreen } from './ai-reports.tsx';
 
 const report: AiReport = {
   id: 'report-id', kind: 'report', topicId: 'garden/gate', title: 'Compare hinges',
@@ -21,6 +21,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -79,4 +80,59 @@ it('shows a loading status until the request fails and leaves a way back Home', 
   expect(document.querySelector('[role=status]')).toBeNull();
   expect(document.querySelector('[role=alert]')?.textContent).toContain('couldn’t load');
   expect(document.querySelector('a')?.getAttribute('href')).toBe('/home');
+});
+
+it('shows published ticket and session links while suppressing images in a report', async () => {
+  await renderReport(async () => Response.json({
+    ...report,
+    text: 'Use brass.\n\n![External image](https://example.test/track.png)\n\n<div>raw HTML</div>',
+    tickets: [
+      { href: 'https://example.test/tickets/1', label: '01 Replace the hinge' },
+      { href: 'https://example.test/tickets/2', label: '02 Adjust the gate' },
+    ],
+    topicArchived: false,
+  }));
+  expect(document.querySelector('article')?.textContent).toContain('Use brass.');
+  expect(document.querySelector('article img')).toBeNull();
+  expect(document.querySelector('article')?.textContent).not.toContain('raw HTML');
+  const links = Array.from(document.querySelectorAll('a'));
+  expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['01 Replace the hinge', 'https://example.test/tickets/1'],
+    ['02 Adjust the gate', 'https://example.test/tickets/2'],
+    ['Open in Paseo', report.session.nativeUrl],
+    ['Open Paseo in browser', report.session.browserUrl],
+    ['Back to Home', '/home'],
+  ]);
+  expect(links.slice(0, 2).map(link => [link.target, link.rel])).toEqual([
+    ['_blank', 'noreferrer'], ['_blank', 'noreferrer'],
+  ]);
+});
+
+it('refreshes the Home review queue after a failure and stops on unmount', async () => {
+  vi.useFakeTimers();
+  let signal: AbortSignal | undefined;
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    signal = init?.signal ?? undefined;
+    return Response.json([]);
+  }).mockResolvedValueOnce(Response.json([], { status: 503 }))
+    .mockResolvedValueOnce(Response.json([{ ...report, id: 'report/one' }]));
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => root.render(createElement(HomeReviewQueue)));
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('reports awaiting review');
+  expect(document.querySelector('section')).toBeNull();
+
+  await act(async () => vi.advanceTimersByTimeAsync(2_999));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(document.querySelector('section a')?.getAttribute('href')).toBe('/reports/report%2Fone');
+  expect(document.querySelector('section a')?.textContent).toBe('Compare hinges');
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(document.querySelector('section')).toBeNull();
+
+  await act(async () => root.render(null));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
