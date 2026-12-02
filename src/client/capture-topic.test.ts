@@ -12,6 +12,7 @@ let server: ReturnType<typeof createApp>;
 let paseo: FakePaseo;
 let root: ReturnType<typeof createRoot>;
 let requests: Promise<Response>[];
+let now: Date | undefined;
 
 async function respond(url: string, init?: RequestInit) {
   const request = new Request(new URL(url, window.location.href), init);
@@ -31,7 +32,12 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('scrollTo', vi.fn());
   paseo = new FakePaseo();
-  server = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
+  now = undefined;
+  server = createApp({
+    databasePath: ':memory:',
+    now: () => now ?? new Date(),
+    ai: { paseo, repository: process.cwd() },
+  });
   requests = [];
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const response = respond(url, init);
@@ -44,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   await server.close();
 });
@@ -108,6 +115,18 @@ function thread() {
 function capture(text = 'Measure the gate') {
   return server.inject({
     method: 'POST', url: '/api/captures', payload: { text, requestId: randomUUID() },
+  });
+}
+
+function failNextRequest(path: string, method: string, message: string) {
+  const fetchFromServer = fetch;
+  let failed = false;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (failed || url !== path || (init?.method ?? 'GET') !== method) return fetchFromServer(url, init);
+    failed = true;
+    const response = Promise.resolve(Response.json({ message }, { status: 503 }));
+    requests.push(response);
+    return response;
   });
 }
 
@@ -216,6 +235,133 @@ test('opens the next task from Home Focus and marks it done in the Thread', asyn
   expect(document.querySelector('.active-topic')?.textContent).not.toContain('Next task');
 });
 
+test('preserves the Thread on archive and deletion failure and confirms each retry', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  await open(path);
+  failNextRequest('/api' + path + '/archive', 'POST', 'Archive unavailable');
+  await click('Archive');
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Archive unavailable');
+  expect(button('Rename').disabled).toBe(false);
+  await click('Archive');
+  expect(document.querySelector('.notice')?.textContent).toBe('Topic archived.');
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(findButton('Add to Topic')).toBeUndefined();
+  expect(findButton('Make Active')).toBeUndefined();
+
+  vi.stubGlobal('confirm', () => true);
+  failNextRequest('/api' + path, 'DELETE', 'Deletion unavailable');
+  await click('Delete permanently');
+  expect(location.pathname).toBe(path);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Deletion unavailable');
+  expect(thread()).toContain('Measure the gate');
+  await click('Restore');
+  expect(document.querySelector('.notice')?.textContent).toBe('Topic restored.');
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(button('Add to Topic').disabled).toBe(false);
+});
+
+test('lets the user retry marking a task done after the request fails', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  const response = await server.inject({
+    method: 'POST', url: '/api' + path + '/tasks',
+    payload: { text: 'Measure the hinges', owner: 'user', requestId: randomUUID() },
+  });
+  const task = response.json().thread.find((entry: { kind: string }) => entry.kind === 'task');
+  await open(path);
+  failNextRequest('/api' + path + '/tasks/' + task.id + '/complete', 'POST', 'Unavailable');
+  await click('Mark done for Measure the hinges');
+  expect(thread()).toContain('You · Open');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('couldn’t confirm');
+  await click('Mark done for Measure the hinges');
+  expect(thread()).toContain('You · Done');
+  expect(document.querySelector('.notice')?.textContent).toBe('Task marked done.');
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test('preserves the current title across cancelling, a blank edit, and a failed rename', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  await open(path);
+  await click('Rename');
+  await enter('#topic-edit', 'Garden gate');
+  await click('Save name');
+  await click('Rename');
+  expect(document.querySelector<HTMLInputElement>('#topic-edit')?.value).toBe('Garden gate');
+  await enter('#topic-edit', '   ');
+  expect(button('Save name').disabled).toBe(true);
+  await click('Cancel');
+  expect(document.querySelector('h1')?.textContent).toBe('Garden gate');
+
+  await click('Rename');
+  await enter('#topic-edit', 'Side gate');
+  failNextRequest('/api' + path, 'PATCH', 'Rename unavailable');
+  await click('Save name');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('confirm the save');
+  expect(document.querySelector<HTMLInputElement>('#topic-edit')?.value).toBe('Side gate');
+  await click('Save name');
+  expect(document.querySelector('h1')?.textContent).toBe('Side gate');
+  expect(thread()).toContain('Measure the gate');
+});
+
+test('starts a new save attempt when the user changes a task owner after a lost response', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  const fetchFromServer = fetch;
+  let loseResponse = true;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url !== '/api' + path + '/tasks' || !loseResponse) return fetchFromServer(url, init);
+    loseResponse = false;
+    const response = respond(url, init).then(() => new Response(null, { status: 503 }));
+    requests.push(response);
+    return response;
+  });
+  await open(path);
+  await add('Add a task');
+  await enter('#topic-edit', 'Measure the hinges');
+  expect(document.querySelector<HTMLSelectElement>('#task-owner')?.value).toBe('user');
+  await click('Save task');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('confirm the save');
+
+  const owner = document.querySelector<HTMLSelectElement>('#task-owner')!;
+  await act(() => {
+    owner.value = 'ai';
+    owner.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('Save task');
+  const tasks = await server.inject('/api' + path);
+  expect(tasks.json().thread.filter((entry: { kind: string }) => entry.kind === 'task')).toEqual([
+    expect.objectContaining({ owner: 'user', text: 'Measure the hinges' }),
+    expect.objectContaining({ owner: 'ai', text: 'Measure the hinges' }),
+  ]);
+  expect(document.querySelector('.notice')?.textContent).toBe('Task saved.');
+});
+
+test('counts only additions after the previous visit in the Topic resume summary', async () => {
+  now = new Date('2026-11-01T10:00:00Z');
+  const path = '/topics/' + (await capture()).json().id;
+  const addNote = (text: string) => server.inject({
+    method: 'POST', url: '/api' + path + '/notes',
+    payload: { kind: 'reflection', text, requestId: randomUUID() },
+  });
+  now = new Date('2026-11-01T11:00:00Z');
+  expect((await addNote('An earlier Reflection')).statusCode).toBe(201);
+  now = new Date('2026-11-01T12:00:00Z');
+  await open(path);
+  expect(document.querySelector('.resume-summary')?.textContent).toContain('1 addition to this Topic.');
+  await follow('/home');
+
+  now = new Date('2026-11-01T13:00:00Z');
+  expect((await addNote('A later Reflection')).statusCode).toBe(201);
+  expect((await addNote('The latest Reflection')).statusCode).toBe(201);
+  await follow('/library');
+  await follow(path);
+  expect(document.querySelector('.resume-summary')?.textContent).toContain('2 new entries since your last visit.');
+  expect(document.querySelector('.resume-summary')?.textContent).toContain('Latest addition · Reflection');
+  expect(thread()).toContain('An earlier Reflection');
+  await follow('/home');
+  await follow('/library');
+  await follow(path);
+  expect(document.querySelector('.resume-summary')?.textContent).toContain('No new entries since your last visit.');
+});
+
 test('opens a completed AI report from its Thread and returns there after review', async () => {
   const saved = await capture();
   const path = '/topics/' + saved.json().id;
@@ -304,6 +450,101 @@ test('returns Home for an unrecognized path beneath a Topic URL', async () => {
   await open('/topics/' + saved.json().id + '/details');
   expect(document.querySelector('h1')?.textContent).toBe('Home');
   expect(thread()).toBeUndefined();
+});
+
+test.each(['/', '/home'])('marks Home current at %s and clears it on a subpage', async path => {
+  await open(path);
+  const homeLink = document.querySelector('header a[href="/home"]');
+  expect(homeLink?.getAttribute('aria-current')).toBe('page');
+  await follow('/library');
+  expect(homeLink?.hasAttribute('aria-current')).toBe(false);
+  expect(document.querySelector('h1')?.textContent).toBe('Captures');
+  await follow('/home');
+  expect(homeLink?.getAttribute('aria-current')).toBe('page');
+});
+
+test('offers New Capture from Home and hides the link on the Capture form', async () => {
+  await open('/home');
+  await follow('/capture');
+  expect(button('Save Capture').disabled).toBe(true);
+  expect(document.querySelector('header a[href="/capture"]')).toBeNull();
+  await follow('/home');
+  expect(document.querySelector('header a[href="/capture"]')?.textContent).toBe('New Capture');
+});
+
+test.each(['/reports/example/extra', '/wayfinder/example/extra', '/usage-review/example/extra'])(
+  'returns Home for the invalid linked path %s',
+  async path => {
+    await open(path);
+    expect(document.querySelector('h1')?.textContent).toBe('Home');
+  },
+);
+
+test.each([
+  ['/wayfinder/run-42', '', 'Map'],
+  ['/wayfinder/run-42/spec', '?spec=1', 'Spec'],
+  ['/wayfinder/run-42/child/01-%C3%A9tude.md', '?child=01-%C3%A9tude.md', 'Child ticket'],
+])('opens the requested Wayfinder document at %s', async (path, query, title) => {
+  const fetchFromServer = fetch;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url !== '/api/wayfinder/run-42/document' + query) return fetchFromServer(url, init);
+    const response = Promise.resolve(Response.json({ markdown: '# ' + title, captureUrl: '/topics/source#capture-one' }));
+    requests.push(response);
+    return response;
+  });
+
+  await open(path);
+  expect(document.querySelector('article h1')?.textContent).toBe(title);
+  expect(document.querySelector('main a[href="/topics/source#capture-one"]')?.textContent).toBe('Source Capture');
+  expect(Boolean(document.querySelector('main a[href="/wayfinder/run-42"]'))).toBe(Boolean(query));
+});
+
+test('shows Library loading until Captures arrive and offers the saved Topic', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  const fetchFromServer = fetch;
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url !== '/api/library') return fetchFromServer(url, init);
+    const response = held.then(() => respond(url, init));
+    requests.push(response);
+    return response;
+  });
+  history.replaceState(null, '', '/library');
+  await act(() => root.render(createElement(App)));
+  expect(document.querySelector('[role="status"]')?.textContent).toBe('Loading Captures…');
+  expect(document.querySelector('main a[href="' + path + '"]')).toBeNull();
+  await interact(() => release());
+  expect(document.querySelector('[role="status"]')).toBeNull();
+  expect(document.querySelector('main a[href="' + path + '"]')?.textContent).toContain('Measure the gate');
+});
+
+test('shows a completed report after polling the active Thread past a failed refresh', async () => {
+  const path = '/topics/' + (await capture()).json().id;
+  const added = await server.inject({
+    method: 'POST', url: '/api' + path + '/tasks',
+    payload: { text: 'Compare hinges', owner: 'ai', requestId: randomUUID() },
+  });
+  const task = added.json().thread.find((entry: { kind: string }) => entry.kind === 'task');
+  const launch = await server.inject({ method: 'POST', url: '/api' + path + '/tasks/' + task.id + '/runs' });
+  expect(launch.statusCode).toBe(202);
+  const { id, agentId } = paseo.launches[0];
+  paseo.emit(agentId, { status: 'awaiting-reply' });
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await open(path);
+  expect(thread()).toContain('AI · Open');
+  expect(findButton('Run with AI')).toBeUndefined();
+  failNextRequest('/api' + path, 'GET', 'Refresh unavailable');
+  paseo.emit(agentId, {
+    agentId, status: 'turn-ended', outcome: 'completed', turnId: 'report',
+    finalMessage: JSON.stringify({ version: 1, runId: id, kind: 'report', reportMarkdown: 'Use brass.' }),
+  });
+
+  await interact(() => vi.advanceTimersByTime(2_000));
+  expect(thread()).toContain('AI · Open');
+  await interact(() => vi.advanceTimersByTime(2_000));
+  expect(thread()).toContain('AI · Done');
+  expect(document.querySelector('.resume-summary a[href="/reports/' + id + '/from-topic"]')?.textContent).toBe('Compare hinges');
 });
 
 test('follows the links between an Initiative and its source Capture', async () => {

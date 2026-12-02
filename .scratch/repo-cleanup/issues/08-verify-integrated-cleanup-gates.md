@@ -99,3 +99,15 @@ npm run test:mutation -- --format json --output-file .fallow/mutation/cleanup-fo
 Confirmed kills rose from **66.8536% to 70.0264%** (`3710 / 5298`). Fallow's built-in score was 74.0614%. Mutant coverage rose to **84.4572%**, above the **59.5374%** floor. The full reports contain the same 6,685 mutant IDs. Of the prior survivors, 187 became confirmed kills. Another 77 previously uncovered mutants became kills, while 19 former kills timed out.
 
 The confirmed kill gate still needs **529 additional kills** at the current tested count. The largest survivor groups are Home navigation (206), Wayfinder server flows (117), AI Runs (106), and draft validation (80). The Fastify API and AI Runs account for 84 of the 196 timeouts. Ticket 08 remains open.
+
+### Scoped Home navigation follow-up
+
+Added DOM tests for both Home URLs, the current-page link state, the New Capture link, and malformed report, Wayfinder, and Usage Review routes. The complete line-scoped run reported 24 kills and 10 survivors across 34 mutants. Comparing the same IDs with the project-wide report, 20 former survivors were killed and all four previous kills stayed killed. There were no timeouts, flaky results, or pending mutants in this selection. The local report is `.fallow/mutation/cleanup-navigation-recheck.json`. These results cover the selected navigation lines. The project-wide gate remains open.
+
+### Home and Thread follow-up
+
+The Home and Thread DOM tests cover report polling, route and action behavior, editing and retrying saves, and task callbacks. Across the four completed scoped reports, the latest measured outcome per mutant ID shows 102 former survivors and 18 previously uncovered mutants killed. Three uncovered mutants became survivors. All 366 prior kills in the comparison stayed killed. The 120 additional kills and 21 additional tested mutants close 103.2 of the 528.4 gap before rounding.
+
+The reports are `cleanup-home-depth.json`, `cleanup-home-depth-polling.json`, `cleanup-topic-editor-depth.json`, and `cleanup-thread-depth.json` in `.fallow/mutation/`. This comparison includes the earlier 20 navigation kills. All 260 Vitest tests passed with two workers, measured Health exited 0, and the build passed. A prior four-worker run hit the five-second timeout in a ticket-drafting test.
+
+The Thinking form and results tests cover failed context loading, duplicate submit protection, pending session links, and explicit proposal approval. `.fallow/mutation/cleanup-thinking-ui-depth.json` records 23 former survivors and five previously uncovered mutants killed. One previously uncovered mutant survived, and 85 prior kills stayed killed. These changes close another 23.2 of the gap.

@@ -92,3 +92,93 @@ test('Thinking shares selected Topics and retries with the same request ID', asy
     vi.unstubAllGlobals();
   }
 });
+
+test('ordinary task launch tolerates a failed context lookup and submits only once while pending', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const onStarted = vi.fn();
+  const onCancel = vi.fn();
+  const launch = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/library') return Response.json({}, { status: 503 });
+    expect(url).toBe('/api/topics/topic/tasks/task%2Fone/runs');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ includedTopicIds: [] });
+    return launch.promise;
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  try {
+    await act(async () => root.render(createElement(AiContextForm, {
+      topicId: 'topic', taskId: 'task/one', onStarted, onCancel,
+    })));
+    expect(container.querySelector('h1')?.textContent).toBe('Run task with AI');
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('Home couldn’t load other Topics.');
+    expect(container.querySelector('fieldset')).toBeNull();
+    const form = container.querySelector('form')!;
+    const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
+    const cancel = form.querySelector<HTMLButtonElement>('[type=button]')!;
+    expect(submit.textContent).toBe('Start AI task');
+    cancel.click();
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => submit.click());
+    expect(submit.disabled).toBe(true);
+    expect(submit.textContent).toBe('Starting…');
+    expect(cancel.disabled).toBe(true);
+    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onStarted).not.toHaveBeenCalled();
+    await act(async () => launch.resolve(Response.json(topic)));
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith(topic);
+  } finally {
+    await act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('Thinking displays a pending session and the AI owner of a ready proposal', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const onDecision = vi.fn();
+  const render = (thinking: ThinkingSession[]) => act(async () => {
+    root.render(createElement(ThinkingResults, { topic: { ...topic, thinking }, busy: false, onDecision }));
+  });
+  const running: ThinkingSession = {
+    id: 'ongoing', captureId: 'first', status: 'awaiting-permission', result: null,
+    session: { nativeUrl: 'paseo://agent/one', browserUrl: 'https://paseo.example/agent/one' },
+  };
+  const ready: ThinkingSession = {
+    id: 'proposal', captureId: 'second', status: 'ready', session: null,
+    result: { kind: 'task', owner: 'ai', text: 'Draw the proposed layout.' },
+  };
+
+  try {
+    await render([]);
+    expect(container.querySelector('section')).toBeNull();
+    await render([running, ready]);
+    const [active, proposal] = container.querySelectorAll('section > section');
+    expect(active.querySelector('[role=status]')?.textContent).toBe('Awaiting permission in Paseo');
+    expect([...active.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      '#capture-first', 'paseo://agent/one', 'https://paseo.example/agent/one',
+    ]);
+    expect(active.querySelector('button')).toBeNull();
+    expect(proposal.textContent).toContain('Proposed owner · AI');
+    expect(proposal.querySelector('[role=status]')).toBeNull();
+    expect(proposal.querySelector('a')?.getAttribute('href')).toBe('#capture-second');
+    await render([{ ...ready, result: { kind: 'plan', text: 'Move the cabinet first.' } }]);
+    expect(container.textContent).toContain('Move the cabinet first.');
+    expect(container.textContent).not.toContain('Proposed owner');
+    const approve = container.querySelector('button')!;
+    expect(approve.textContent).toBe('Approve plan');
+    approve.click();
+    expect(onDecision).toHaveBeenCalledExactlyOnceWith('proposal', 'accept');
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
