@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -208,17 +208,24 @@ test('Home fails closed when the Paseo adapter cannot isolate ticket drafts', as
   }
 });
 
-function draftLifecycleFixture(draft: FakePaseo) {
+function draftLifecycleFixture(draft: FakePaseo, persistent = false) {
   const repository = mkdtempSync(join(tmpdir(), 'home-draft-lifecycle-'));
   const tracker = join(repository, 'docs', 'agents');
   mkdirSync(tracker, { recursive: true });
   writeFileSync(join(tracker, 'issue-tracker.md'),
     '# Issue tracker: Local Markdown\n\n.scratch/<feature-slug>/issues/<NN>-<slug>.md');
-  const app = createApp({ databasePath: ':memory:', ai: { paseo: new FakePaseo(), repository,
+  const open = () => createApp({ databasePath: persistent ? join(repository, 'home.sqlite') : ':memory:', ai: { paseo: new FakePaseo(), repository,
     draftHost: { paseo: draft, projects: { [repository]: { repository: '/draft/gate' } } },
   } });
+  let app = open();
   return {
-    app,
+    get app() { return app; },
+    repository,
+    async restart() {
+      await app.close();
+      app = open();
+      await app.ready();
+    },
     async startInitiative() {
       const capture = (await app.inject({ method: 'POST', url: '/api/captures',
         payload: { text: 'Fix the gate', requestId: randomUUID() },
@@ -237,6 +244,139 @@ function draftLifecycleFixture(draft: FakePaseo) {
     },
   };
 }
+
+const repair = { number: '01', slug: 'repair', markdown: '# Repair the gate\n\nStatus: ready-for-agent\n\nBlocked by: None\n' };
+const paint = { number: '02', slug: 'paint', markdown: '# Paint the gate\n\nStatus: ready-for-agent\n\nBlocked by: 01\n' };
+
+function approvalFor(tickets: (typeof repair)[]) {
+  const files = tickets.map(({ number, slug, markdown }) => [number + '-' + slug + '.md', markdown.replaceAll('\r\n', '\n')]);
+  return 'Approve tickets ' + createHash('sha256').update(JSON.stringify(files)).digest('hex');
+}
+
+function draftConversation(draft: FakePaseo) {
+  const { id, agentId } = draft.launches[0];
+  return {
+    reportUrl: '/api/reports/' + id,
+    folder: '.scratch/implementation-' + id + '/issues',
+    proposal: (tickets: (typeof repair)[]) => ({ version: 1, kind: 'ticket_proposal', runId: id, agentId, tickets }),
+    turn(finalMessage: string | null, userMessage?: string, outcome: 'completed' | 'canceled' = 'completed') {
+      draft.emit(agentId, { status: 'turn-ended', agentId, turnId: randomUUID(), outcome, finalMessage, userMessage });
+    },
+  };
+}
+
+function isolatedDraft() {
+  return new class extends FakePaseo {
+    host = 'isolated-host';
+    checked = Promise.withResolvers<void>();
+    override async hostId() {
+      this.checked.resolve();
+      return this.host;
+    }
+  }();
+}
+
+test.each([
+  ['different run', { runId: 'another-run' }],
+  ['different agent', { agentId: 'another-agent' }],
+  ['unknown protocol version', { version: 2 }],
+  ['non-proposal result', { kind: 'report' }],
+  ['empty ticket list', { tickets: [] }],
+  ['more than 99 tickets', { tickets: Array.from({ length: 100 }, (_, index) => ({
+    ...repair, number: String(index + 1).padStart(2, '0'), slug: 'repair-' + (index + 1),
+  })) }],
+  ['duplicate slug', { tickets: [repair, { ...paint, slug: repair.slug }] }],
+  ['extra text before the title', { tickets: [{ ...repair, markdown: 'Draft\n' + repair.markdown }] }],
+  ['duplicate status after inline hashes', { tickets: [{
+    ...repair, markdown: repair.markdown + '\nRationale ## scope\n\nStatus: ready-for-agent\n',
+  }] }],
+  ['duplicate dependencies', { tickets: [{ ...repair, markdown: repair.markdown + '\nBlocked by: None\n' }] }],
+  ['duplicate prerequisite', { tickets: [repair, { ...paint, markdown: paint.markdown.replace('01', '01, 01') }] }],
+  ['self dependency', { tickets: [repair, { ...paint, markdown: paint.markdown.replace('01', '02') }] }],
+  ['oversized payload', {}],
+] as const)('rejects a proposal with %s even when its tickets receive matching approval', async (label, changes) => {
+  const draft = isolatedDraft();
+  const { app, startInitiative, repository, close } = draftLifecycleFixture(draft);
+  try {
+    const url = await startInitiative();
+    expect((await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+    const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+    const invalid = { ...proposal([repair]), ...changes };
+    const payload = JSON.stringify(invalid);
+    turn(label === 'oversized payload' ? payload.padStart(128_001) : payload);
+    turn(null, approvalFor([...invalid.tickets]));
+    expect((await app.inject(reportUrl)).statusCode).toBe(404);
+    expect(existsSync(join(repository, folder))).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test.each(['stale revision', 'assistant text', 'canceled user turn', 'extra text'] as const)(
+  'waits for standalone approval of the latest proposal after %s', async boundary => {
+    const draft = isolatedDraft();
+    const { app, startInitiative, repository, close } = draftLifecycleFixture(draft);
+    try {
+      const url = await startInitiative();
+      expect((await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+      const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+      const approved = approvalFor([repair, paint]);
+      turn(JSON.stringify(proposal([repair])));
+      turn('---  \r\n' + JSON.stringify({
+        ...proposal([{ ...repair, markdown: repair.markdown.replaceAll('\n', '\r\n') }, paint]),
+        approvalCommand: approved,
+      }));
+      if (boundary === 'stale revision') turn(null, approvalFor([repair]));
+      if (boundary === 'assistant text') turn(approved);
+      if (boundary === 'canceled user turn') turn(null, approved, 'canceled');
+      if (boundary === 'extra text') turn(null, approved + '\nPlease proceed.');
+      expect((await app.inject(reportUrl)).statusCode).toBe(404);
+      expect(existsSync(join(repository, folder))).toBe(false);
+
+      turn(null, approved);
+      const report = await app.inject(reportUrl);
+      expect(report.statusCode).toBe(200);
+      expect(report.json()).toMatchObject({
+        text: 'Published 2 implementation tickets.',
+        tickets: [{ label: '01-repair.md' }, { label: '02-paint.md' }],
+      });
+      expect(readdirSync(join(repository, folder)).sort()).toEqual(['01-repair.md', '02-paint.md']);
+      expect(readFileSync(join(repository, folder, '01-repair.md'), 'utf8')).toBe(repair.markdown);
+      expect((await app.inject(reportUrl + '/tickets/1')).body).toBe(paint.markdown);
+    } finally {
+      await close();
+    }
+  },
+);
+
+test.each(['isolated-host', 'replacement-host'])('draft recovery on %s still requires verified approval', async host => {
+  const draft = isolatedDraft();
+  const fixture = draftLifecycleFixture(draft, true);
+  try {
+    const url = await fixture.startInitiative();
+    expect((await fixture.app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+    const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+    turn(JSON.stringify(proposal([repair])));
+    draft.host = host;
+    draft.checked = Promise.withResolvers<void>();
+    await fixture.restart();
+    expect((await fixture.app.inject(reportUrl)).statusCode).toBe(404);
+    expect(existsSync(join(fixture.repository, folder))).toBe(false);
+    // A replacement host must not receive the subscription that could deliver approval.
+    await draft.checked.promise;
+    turn(null, approvalFor([repair]));
+    expect((await fixture.app.inject(reportUrl)).statusCode).toBe(host === 'isolated-host' ? 200 : 404);
+    expect(existsSync(join(fixture.repository, folder))).toBe(host === 'isolated-host');
+    if (host === 'replacement-host') {
+      draft.host = 'isolated-host';
+      await fixture.restart();
+      expect((await fixture.app.inject(reportUrl)).statusCode).toBe(200);
+      expect(readFileSync(join(fixture.repository, folder, '01-repair.md'), 'utf8')).toBe(repair.markdown);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
 
 test.each([
   ['local pc', 'Ticket drafting requires a separate Paseo host.'],
