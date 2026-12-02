@@ -268,3 +268,94 @@ test('recovers a Thinking result that finished while Home was offline and the To
     rmSync(directory, { recursive: true });
   }
 });
+
+test('only a new completed turn from the Thinking agent can replace its question', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd(), model: 'chosen-model' } });
+  try {
+    const topic = await save(app, 'Improve the hallway lighting.');
+    const topicUrl = '/api/topics/' + topic.id;
+    const response = await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } });
+    expect(response.statusCode).toBe(202);
+    const [run] = paseo.launches;
+    expect(run.model).toBe('chosen-model');
+    const session = {
+      nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId,
+      browserUrl: 'https://app.paseo.sh/h/local%20pc/agent/' + run.agentId,
+    };
+    expect(response.json<Topic>().thinking).toMatchObject([{ status: 'running', session, result: null }]);
+
+    const question = { kind: 'question', text: 'Where is more light needed?' };
+    const plan = { kind: 'plan', text: 'Add a lamp by the front door.' };
+    const reopen = async () => (await app.inject(topicUrl)).json<Topic>();
+    paseo.emit(run.agentId, { status: 'awaiting-permission' });
+    expect((await reopen()).thinking).toMatchObject([{ status: 'awaiting-permission', result: null }]);
+    paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'question' });
+    expect((await reopen()).thinking).toMatchObject([{ status: 'awaiting-permission', result: null }]);
+
+    result(paseo, question, 'question');
+    const waiting = (await reopen()).thinking;
+    expect(waiting).toMatchObject([{ status: 'awaiting-reply', session, result: question }]);
+
+    result(paseo, plan, 'question');
+    expect((await reopen()).thinking).toEqual(waiting);
+    const ended = {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'answer', outcome: 'completed',
+      finalMessage: JSON.stringify({ version: 1, runId: run.id, ...plan }),
+    } as const;
+    paseo.emit(run.agentId, { ...ended, agentId: randomUUID() });
+    expect((await reopen()).thinking).toEqual(waiting);
+    paseo.emit(run.agentId, { ...ended, turnId: '' });
+    expect((await reopen()).thinking).toEqual(waiting);
+    paseo.emit(run.agentId, { ...ended, outcome: 'canceled' });
+    expect((await reopen()).thinking).toMatchObject([{ status: 'unfinished', result: question }]);
+
+    paseo.emit(run.agentId, ended);
+    const ready = await reopen();
+    expect(ready.thinking).toMatchObject([{ status: 'ready', session, result: plan }]);
+    result(paseo, question, 'late-turn');
+    expect((await reopen()).thinking).toEqual(ready.thinking);
+    expect(ready.thread).toEqual(topic.thread);
+
+    const decide = (decision: string) => app.inject({
+      method: 'POST', url: decisionUrl(topic, run.id), payload: { decision },
+    });
+    expect((await decide('later')).statusCode).toBe(400);
+    for (const decision of ['decline', 'decline']) {
+      const declined = await decide(decision);
+      expect(declined.statusCode).toBe(200);
+      expect(declined.json<Topic>().thinking ?? []).toEqual([]);
+      expect(declined.json<Topic>().thread).toEqual(topic.thread);
+    }
+    expect((await decide('accept')).statusCode).toBe(409);
+  } finally {
+    await app.close();
+  }
+});
+
+test('rejects invalid Thinking requests without opening a session', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'Organize the workshop.');
+    const other = await save(app, 'An unrelated Capture.');
+    const requestId = randomUUID();
+    const url = thinkingUrl(topic);
+    const start = (payload: object, target = url) => app.inject({ method: 'POST', url: target, payload });
+    for (const payload of [
+      { requestId: 'invalid' },
+      { requestId, includedTopicIds: other.id },
+      { requestId, includedTopicIds: ['invalid'] },
+    ]) {
+      expect((await start(payload)).statusCode).toBe(400);
+    }
+    const foreignCapture = '/api/topics/' + topic.id + '/captures/' + other.captures[0].id + '/thinking';
+    expect((await start({ requestId }, foreignCapture)).statusCode).toBe(404);
+    expect((await start({ requestId, includedTopicIds: [randomUUID()] })).statusCode).toBe(404);
+    expect(paseo.launches).toHaveLength(0);
+    expect(paseo.workspaces).toHaveLength(0);
+    expect((await app.inject('/api/topics/' + topic.id)).json<Topic>().thinking ?? []).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
