@@ -49,6 +49,10 @@ test('sending requires a current preview and shares only the exact selected word
     expect((await post(app, sendUrl, confirmed)).statusCode).toBe(202);
     expect((await post(app, sendUrl, confirmed)).statusCode).toBe(202);
     expect(paseo.launches.map(run => run.context)).toEqual([current.context]);
+    expect(JSON.parse(current.context)).toEqual({
+      captures: [{ id: captureId, text: '  Repair the gate.\nBefore winter.  ' }],
+      notes: [{ captureIds: [captureId], reflections: ['Forgot the measurements.', 'Found the measurements.'] }],
+    });
   } finally {
     await app.close();
   }
@@ -95,8 +99,14 @@ test('only selected follow-up tasks from a completed review are created in their
     }
     expect(await tasksFor(topic.id)).toEqual([]);
     const taskIds = [result.tasks[0].id];
+    expect((await post(app, reviewUrl + '/runs/' + randomUUID() + '/tasks', { taskIds })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: runUrl + '/tasks' })).statusCode).toBe(400);
+    for (const invalid of [taskIds[0], [], [...taskIds, 'invalid-id']]) {
+      expect((await post(app, runUrl + '/tasks', { taskIds: invalid })).statusCode).toBe(400);
+    }
     expect((await post(app, runUrl + '/tasks', { taskIds: [...taskIds, randomUUID()] })).statusCode).toBe(400);
     expect(await tasksFor(topic.id)).toEqual([]);
+    expect(await tasksFor(other.id)).toEqual([]);
     for (let replay = 0; replay < 2; replay++) {
       expect((await post(app, runUrl + '/tasks', { taskIds })).statusCode).toBe(200);
     }

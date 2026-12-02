@@ -159,12 +159,12 @@ it('starts a new inactivity period after a deliberate revisit and after saving a
   expect(send).toHaveBeenCalledTimes(3);
 });
 
-it('retries a definite temporary rejection after its requested delay, even across a restart', async () => {
+it.each(['900', 'Sun, 08 Nov 2026 14:15:00 GMT'])('honors Retry-After %s across a restart', async after => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const database = persistentDatabase();
   let now = new Date('2026-11-01T14:00:00.000Z');
   const send = vi.fn<ReminderOptions['send']>(async () => {})
-    .mockResolvedValueOnce({ kind: 'retry', after: '900' });
+    .mockResolvedValueOnce({ kind: 'retry', after });
   const first = openApp(database, () => now, send);
   await saveCapture(first);
   await enableReminders(first);
@@ -181,7 +181,17 @@ it('retries a definite temporary rejection after its requested delay, even acros
 
   now = new Date('2026-11-08T14:15:00.000Z');
   await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(send.mock.calls).toEqual([[endpoint, 300], [endpoint, 300]]);
+  now = new Date('2026-11-08T14:20:00.000Z');
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('cannot enable reminders without a configured push service', async () => {
+  const app = createApp({ databasePath: ':memory:' });
+  apps.add(app);
+  expect((await enableReminders(app)).statusCode).toBe(503);
+  expect((await app.inject('/api/reminders')).json()).toEqual({ publicKey: null, enabled: false });
 });
 
 it('removes a permanently rejected subscription', async () => {
