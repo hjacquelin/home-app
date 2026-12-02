@@ -23,7 +23,12 @@ function fakeSdk(isolatedHostId?: string, ready = Promise.resolve()) {
   const unsubscribe = vi.fn();
   const refresh = vi.fn<() => Promise<typeof idle | null>>(async () => idle);
   const refetch = vi.fn();
-  const hosts = vi.fn(async () => ({ self: { serverId: intent.hostId } as { serverId: string } | null }));
+  let hostQueries = 0;
+  // Bound reconciliation in tests that simulate a responsive daemon. Once
+  // exhausted, the fake reports a different host and reconciliation must stop.
+  const hosts = vi.fn<() => Promise<{ self: { serverId: string } | null }>>(async () => ({
+    self: { serverId: ++hostQueries <= 12 ? intent.hostId : 'different-host' },
+  }));
   const list = vi.fn();
   const archive = vi.fn();
   const agents = vi.fn();
@@ -674,6 +679,89 @@ test('emits completed reports in transcript order and ignores uncorrelated messa
       [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'later', outcome: 'completed', finalMessage: 'Later result', userMessage: undefined }],
       [{ status: 'awaiting-reply' }],
     ]);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  { fault: 'reset', pageFault: { reset: true } },
+  { fault: 'foreign epoch', pageFault: { epoch: 2 } },
+  { fault: 'stale cursor', pageFault: { staleCursor: true } },
+])('discards forward history on $fault and recovers from a verified tail', async ({ pageFault }) => {
+  const sdk = fakeSdk();
+  const listener = vi.fn();
+  const known = ['seed'];
+  const page = { agentId: intent.agentId, agent: { workspaceId: intent.workspaceId }, epoch: 1 };
+  const entry = (turnId: string, text: string) => ({ turnId, seqEnd: 10, item: { type: 'assistant_message', text } });
+  sdk.refetch.mockResolvedValueOnce({
+    ...page, endCursor: { epoch: 1, seq: 10 }, entries: [entry('seed', 'Original result')],
+  });
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => known,
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    listener.mockClear();
+    known.splice(0, 1, 'recovered');
+    sdk.refetch.mockResolvedValueOnce({
+      ...page, ...pageFault, endCursor: { epoch: 1, seq: 12 }, entries: [entry('recovered', 'Stale result')],
+    }).mockResolvedValueOnce({
+      ...page, endCursor: { epoch: 1, seq: 20 }, entries: [entry('recovered', 'Verified result')],
+    });
+    sdk.emit({ type: 'subscription_restored' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([
+      [{ status: 'turn-ended', agentId: intent.agentId, turnId: 'recovered', outcome: 'completed', finalMessage: 'Verified result' }],
+      [{ status: 'awaiting-reply' }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test('stops delivering a transcript batch when a listener unsubscribes after its first report', async () => {
+  const sdk = fakeSdk();
+  const entries = [
+    { turnId: 'first', seqEnd: 1, item: { type: 'assistant_message', text: 'Use brass' } },
+    { turnId: 'later', seqEnd: 2, item: { type: 'assistant_message', text: 'Use paint' } },
+  ];
+  sdk.refetch.mockResolvedValueOnce({ agentId: intent.agentId, agent: idle.agent, epoch: 1, entries });
+  const listener = vi.fn(() => stop());
+  const stop = await sdk.adapter.observe(intent, listener, {
+    successfulTurns: () => ['first', 'later'],
+    subscriptionLost: vi.fn(),
+  });
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toHaveLength(1);
+    expect(listener).toHaveBeenCalledWith({
+      status: 'turn-ended', agentId: intent.agentId, turnId: 'first', outcome: 'completed',
+      finalMessage: 'Use brass', userMessage: undefined,
+    });
+  } finally {
+    stop();
+  }
+});
+
+
+test('publishes the idle snapshot once and waits for another timeline event', async () => {
+  const sdk = fakeSdk();
+  // Cap the fake host responses so a runaway reconciliation can still finish
+  // and be reported as a duplicate snapshot.
+  sdk.hosts
+    .mockResolvedValueOnce({ self: { serverId: intent.hostId } })
+    .mockResolvedValueOnce({ self: { serverId: intent.hostId } })
+    .mockResolvedValue({ self: { serverId: 'other' } });
+  const listener = vi.fn();
+  const stop = await sdk.adapter.observe(intent, listener);
+  try {
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }]]);
+    sdk.emit({ type: 'permission_resolved' });
+    await setImmediate();
+    expect(listener.mock.calls).toEqual([[{ status: 'awaiting-reply' }], [{ status: 'awaiting-reply' }]]);
   } finally {
     stop();
   }

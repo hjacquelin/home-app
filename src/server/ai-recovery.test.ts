@@ -44,6 +44,9 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
       await app.inject({ method: 'POST', url: runUrl });
       return paseo.launches.at(-1)!;
     },
+    async retry() {
+      return app.inject({ method: 'POST', url: runUrl });
+    },
     async archive() {
       return app.inject({ method: 'POST', url: topicUrl + '/archive' });
     },
@@ -449,6 +452,97 @@ it('unsubscribes after a report and releases outstanding observations when Home 
     expect(paseo.closes).toBe(1);
     expect(paseo.subscriptions.size).toBe(0);
   } finally {
+    await home.close();
+  }
+});
+
+it('resubscribes to the same dispatched run after observation is lost', async () => {
+  const paseo = new class extends FakePaseo {
+    loseSubscription?: () => void;
+    subscriptions: string[] = [];
+    override async observe(...args: Parameters<FakePaseo['observe']>) {
+      const [run, , recovery] = args;
+      this.loseSubscription = recovery?.subscriptionLost;
+      this.subscriptions.push(run.agentId);
+      return super.observe(...args);
+    }
+  }();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    expect(paseo.subscriptions).toEqual([run.agentId]);
+    paseo.loseSubscription!();
+    paseo.emit(run.agentId, { status: 'awaiting-permission' });
+    expect(await home.task()).toMatchObject({ run: { status: 'running' } });
+
+    expect((await home.retry()).statusCode).toBe(202);
+    expect(await home.task()).toMatchObject({ run: { id: run.id, status: 'awaiting-permission' } });
+    expect(paseo.launches).toHaveLength(1);
+    expect(paseo.subscriptions).toEqual([run.agentId, run.agentId]);
+  } finally {
+    await home.close();
+  }
+});
+
+it('ignores a report from a superseded run and saves the retried run’s result', async () => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const original = await home.launch();
+    paseo.emit(original.agentId, {
+      status: 'turn-ended', agentId: original.agentId, turnId: 'stopped', outcome: 'failed', finalMessage: null,
+    });
+    expect(await home.task()).toMatchObject({ run: { id: original.id, status: 'unfinished' } });
+    expect((await home.retry()).statusCode).toBe(202);
+    expect(paseo.launches).toHaveLength(2);
+    const retried = paseo.launches[1];
+    expect(retried.agentId).not.toBe(original.agentId);
+    expect(retried.workspaceId).toBe(original.workspaceId);
+
+    for (const [run, reportMarkdown] of [[original, 'Stale result.'], [retried, 'Verified replacement.']] as const) {
+      paseo.emit(run.agentId, {
+        status: 'turn-ended', agentId: run.agentId, turnId: 'result', outcome: 'completed',
+        finalMessage: JSON.stringify({ version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown }),
+      });
+      if (run === original) {
+        expect(await home.pending()).toEqual([]);
+        expect(await home.task()).toMatchObject({ status: 'open', run: { id: retried.id } });
+      }
+    }
+    expect(await home.pending()).toMatchObject([{ id: retried.id, text: 'Verified replacement.' }]);
+    expect(await home.task()).toMatchObject({ status: 'done', run: { id: retried.id, status: 'completed' } });
+  } finally {
+    await home.close();
+  }
+});
+
+it('shares an in-flight dispatch when a user submits the same task again', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const paseo = new class extends FakePaseo {
+    override async launch(intent: LaunchIntent) {
+      const address = await super.launch(intent);
+      entered.resolve();
+      await release.promise;
+      return address;
+    }
+  }();
+  const home = fixture(paseo);
+  const launching = home.launch();
+  try {
+    await Promise.race([entered.promise, launching.then(() => { throw new Error('The task returned without dispatching'); })]);
+    expect(await home.task()).toMatchObject({ run: { status: 'starting', session: null } });
+    const retry = home.retry();
+    await setImmediate();
+    expect(paseo.launches).toHaveLength(1);
+    release.resolve();
+    const [run, response] = await Promise.all([launching, retry]);
+    expect(response.statusCode).toBe(202);
+    expect(await home.task()).toMatchObject({ run: { id: run.id, status: 'running', session: { nativeUrl: expect.any(String) } } });
+    expect(paseo.launches).toHaveLength(1);
+  } finally {
+    release.resolve();
+    await launching.catch(() => undefined);
     await home.close();
   }
 });
