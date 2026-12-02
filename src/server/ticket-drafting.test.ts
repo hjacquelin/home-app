@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { PaseoAgentHandle } from '@getpaseo/client';
-import { expect, test } from 'vitest';
+import { createPaseoClient, type PaseoAgentHandle, type PaseoClient } from '@getpaseo/client';
+import { expect, test, vi } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
 import type { LaunchIntent } from './paseo-adapter.ts';
+import { PaseoSdk } from './paseo-sdk.ts';
 import { PaseoTranscript } from './paseo-transcript.ts';
+
+vi.mock('@getpaseo/client', () => ({ createPaseoClient: vi.fn() }));
 
 test('Paseo transcript distinguishes a submitted approval from provider and assistant text', async () => {
   const text = 'Approve tickets ' + 'a'.repeat(64);
@@ -585,5 +588,63 @@ test.each([
     expect(draft.launches).toEqual([]);
   } finally {
     await close();
+  }
+});
+
+test('the isolated Paseo session receives the proposal and approval protocol', async () => {
+  const agentId = 'gate-agent';
+  const workspaceId = 'gate-draft';
+  const create = vi.fn(async (_options: { prompt: string }) => ({
+    address: { serverId: 'isolated-host', agentId }, workspaceId,
+  }));
+  vi.mocked(createPaseoClient).mockReturnValueOnce({
+    workspaces: { ref: () => ({ agents: { create } }) },
+  } as unknown as PaseoClient);
+  const adapter = new PaseoSdk('http://paseo.invalid', 'isolated-host');
+  const specReference = 'docs/gate.md';
+  await adapter.launch({
+    id: 'gate-run', agentId, workspaceId, hostId: 'isolated-host', model: 'test-model',
+    topicId: 'gate', taskId: 'draft', task: 'Draft gate tickets', context: '{}',
+    ticketDraft: { specReference, repository: '/draft/gate' },
+  });
+  const prompt = create.mock.calls[0][0].prompt;
+  const [command] = prompt.split('\n');
+  expect(command).toBe('/to-tickets docs/gate.md');
+  expect(prompt).toMatch(/approved Spec.*full proposal in Paseo/i);
+  expect(prompt).toMatch(/Never write tickets to the tracker.*Home alone publishes after approval/i);
+  expect(prompt).toMatch(/show the user an approval command for the exact proposal/i);
+  expect(prompt).toMatch(/SHA-256.*UTF-8.*\[filename, markdown\].*Normalize CRLF to LF/i);
+  expect(prompt).toMatch(/send that exact command as a standalone reply in Paseo/i);
+  expect(prompt).toMatch(/comma-separated earlier ticket numbers.*consecutively from 01/i);
+  expect(prompt).toMatch(/For revisions, return the complete updated proposal/i);
+
+  const example = JSON.parse(prompt.split('\n').at(-1)!);
+  expect(example).toMatchObject({
+    version: 1, kind: 'ticket_proposal', runId: 'gate-run', agentId, approvalCommand: 'Approve tickets <hash>',
+    tickets: [{ number: '01', slug: expect.stringMatching(/^[a-z0-9]+$/) }],
+  });
+  expect(example.tickets[0].markdown).toMatch(/^# .+\n\nStatus: ready-for-agent\n\nBlocked by: None\n/);
+});
+
+test('approval cannot publish a draft into a replacement tracker checkout', async () => {
+  const draft = isolatedDraft();
+  const { app, startInitiative, repository, close } = draftLifecycleFixture(draft);
+  const original = repository + '-original';
+  try {
+    const url = await startInitiative();
+    expect((await app.inject({ method: 'POST', url: url + '/ticket-drafting/runs' })).statusCode).toBe(202);
+    const { proposal, turn, reportUrl, folder } = draftConversation(draft);
+    turn(JSON.stringify(proposal([repair])));
+    renameSync(repository, original);
+    mkdirSync(repository);
+    renameSync(join(original, 'docs'), join(repository, 'docs'));
+
+    turn(null, approvalFor([repair]));
+    expect((await app.inject(reportUrl)).statusCode).toBe(404);
+    expect(existsSync(join(repository, folder))).toBe(false);
+    expect(existsSync(join(original, folder))).toBe(false);
+  } finally {
+    await close();
+    rmSync(original, { recursive: true, force: true });
   }
 });
