@@ -107,7 +107,9 @@ test('only selected follow-up tasks from a completed review are created in their
     for (const invalid of [taskIds[0], [], [...taskIds, 'invalid-id']]) {
       expect((await post(app, runUrl + '/tasks', { taskIds: invalid })).statusCode).toBe(400);
     }
-    expect((await post(app, runUrl + '/tasks', { taskIds: [...taskIds, randomUUID()] })).statusCode).toBe(400);
+    const unknownTask = await post(app, runUrl + '/tasks', { taskIds: [...taskIds, randomUUID()] });
+    expect(unknownTask.statusCode).toBe(400);
+    expect(unknownTask.json()).toEqual({ message: 'Choose tasks from this review.' });
     expect(await tasksFor(topic.id)).toEqual([]);
     expect(await tasksFor(other.id)).toEqual([]);
     for (let replay = 0; replay < 2; replay++) {

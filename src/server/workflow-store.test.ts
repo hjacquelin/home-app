@@ -20,27 +20,29 @@ test('replays Thread saves only when the request still identifies the same entry
     expect(store.addTopicNote(randomUUID(), 'reflection', 'Reflection', noteId, createdAt)).toBeNull();
     expect(store.addTask(randomUUID(), 'Follow up', 'user', taskId, createdAt)).toBeNull();
 
-    expect(store.saveRelatedCapture(topicId, 'Related Capture', captureId, createdAt)?.status).toBe('created');
-    expect(store.saveRelatedCapture(topicId, 'Related Capture', captureId, createdAt)?.status).toBe('replayed');
-    expect(store.saveRelatedCapture(otherId, 'Related Capture', captureId, createdAt)?.status).toBe('conflict');
-    expect(store.saveRelatedCapture(topicId, 'Repair the gate', originalId, createdAt)?.status).toBe('conflict');
-    expect(store.saveCapture('Related Capture', captureId, createdAt).status).toBe('conflict');
+    expect(store.saveRelatedCapture(topicId, 'Related Capture', captureId, createdAt)).toMatchObject({ status: 'created' });
+    expect(store.saveRelatedCapture(topicId, 'Related Capture', captureId, createdAt)).toMatchObject({ status: 'replayed' });
+    expect(store.saveRelatedCapture(otherId, 'Related Capture', captureId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.saveRelatedCapture(topicId, 'Repair the gate', originalId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.saveCapture('Related Capture', captureId, createdAt)).toMatchObject({ status: 'conflict' });
 
-    expect(store.addTopicNote(topicId, 'reflection', 'Reflection', noteId, createdAt)?.status).toBe('created');
-    expect(store.addTopicNote(topicId, 'reflection', 'Reflection', noteId, createdAt)?.status).toBe('replayed');
-    expect(store.addTopicNote(otherId, 'reflection', 'Reflection', noteId, createdAt)?.status).toBe('conflict');
-    expect(store.addTopicNote(topicId, 'takeaway', 'Reflection', noteId, createdAt)?.status).toBe('conflict');
-    expect(store.addTopicNote(topicId, 'reflection', 'Changed wording', noteId, createdAt)?.status).toBe('conflict');
+    expect(store.addTopicNote(topicId, 'reflection', 'Reflection', noteId, createdAt)).toMatchObject({ status: 'created' });
+    expect(store.addTopicNote(topicId, 'reflection', 'Reflection', noteId, createdAt)).toMatchObject({ status: 'replayed' });
+    expect(store.addTopicNote(otherId, 'reflection', 'Reflection', noteId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.addTopicNote(topicId, 'takeaway', 'Reflection', noteId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.addTopicNote(topicId, 'reflection', 'Changed wording', noteId, createdAt)).toMatchObject({ status: 'conflict' });
 
-    expect(store.addTask(topicId, 'Follow up', 'user', taskId, createdAt)?.status).toBe('created');
-    expect(store.addTask(topicId, 'Follow up', 'user', taskId, createdAt)?.status).toBe('replayed');
-    expect(store.addTask(otherId, 'Follow up', 'user', taskId, createdAt)?.status).toBe('conflict');
-    expect(store.addTask(topicId, 'Follow up', 'ai', taskId, createdAt)?.status).toBe('conflict');
-    expect(store.addTask(topicId, 'Changed wording', 'user', taskId, createdAt)?.status).toBe('conflict');
+    expect(store.addTask(topicId, 'Follow up', 'user', taskId, createdAt)).toMatchObject({ status: 'created' });
+    expect(store.addTask(topicId, 'Follow up', 'user', taskId, createdAt)).toMatchObject({ status: 'replayed' });
+    expect(store.addTask(otherId, 'Follow up', 'user', taskId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.addTask(topicId, 'Follow up', 'ai', taskId, createdAt)).toMatchObject({ status: 'conflict' });
+    expect(store.addTask(topicId, 'Changed wording', 'user', taskId, createdAt)).toMatchObject({ status: 'conflict' });
 
+    expect(store.saveRelatedCapture(topicId, 'After the Reflection', randomUUID(), createdAt))
+      .toMatchObject({ status: 'created' });
     expect(store.getTopic(topicId)?.thread.map(({ kind, text }) => [kind, text])).toEqual([
       ['original-capture', 'Repair the gate'], ['capture', 'Related Capture'],
-      ['reflection', 'Reflection'], ['task', 'Follow up'],
+      ['reflection', 'Reflection'], ['capture', 'After the Reflection'], ['task', 'Follow up'],
     ]);
     expect(store.getTopic(otherId)?.thread.map(({ text }) => text)).toEqual(['Clear the path']);
   } finally {
