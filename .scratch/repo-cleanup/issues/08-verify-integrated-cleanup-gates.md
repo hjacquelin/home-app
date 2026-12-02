@@ -6,9 +6,66 @@
 
 **Status:** ready-for-agent
 
-- [ ] Run the build and existing Vitest and Playwright suites. Generate fresh Vitest coverage and verify that Fallow Health exits with code 0 under the existing thresholds and analysis scope.
-- [ ] Run complete project-wide mutation testing with the existing Vitest scope, exclusions, and result cache enabled. Record cache hits, elapsed time, and raw status counts. Verify that no mutants are pending and there are no baseline failures.
+- [x] Run the build and existing Vitest and Playwright suites. Generate fresh Vitest coverage and verify that Fallow Health exits with code 0 under the existing thresholds and analysis scope.
+- [x] Run complete project-wide mutation testing with the existing Vitest scope, exclusions, and result cache enabled. Record cache hits, elapsed time, and raw status counts. Verify that no mutants are pending and there are no baseline failures.
 - [ ] Verify a confirmed kill rate of at least 80% using the formula in the spec and mutant coverage at or above ticket 01’s recorded floor.
-- [ ] If either gate fails, record the remaining findings and define focused follow-up tickets. Keep this verification ticket open until both gates pass.
+- [x] If either gate fails, record the remaining findings and define focused follow-up tickets. Keep this verification ticket open until both gates pass.
 
 [Source spec](../spec.md)
+
+## Verification worksheet
+
+Tickets 01–07 are resolved in candidate `85de476`. The parent owns execution in the primary checkout, where the mutation result cache is available. Record the final revision, tool versions, exact commands, exit codes, and report paths. If review changes the candidate, tie acceptance evidence to the revised integration and record which runs were repeated.
+
+| Check | Evidence to record |
+| --- | --- |
+| Build and existing suites | Successful `npm run build` and `npm run test:e2e` (which also runs the build), plus the existing Vitest pass and counts from the fresh coverage run. |
+| Health | Vitest coverage command and JSON path, reported coverage, Health command and JSON path, exit code 0, and findings under the existing thresholds and analysis scope. |
+| Full mutation run | Exact `npm run test:mutation` command and JSON path. Confirm project-wide `scope.kind = all`, `runner.name = vitest`, unchanged configuration including the `e2e/**` exclusion, enabled result cache, `completion.status = complete`, zero pending, zero sampled out, and no baseline failures. Record errors if present, cache hits and stores, and elapsed time. |
+| Confirmed kills and mutant coverage | Record every raw `summary.counts` status and the built-in score for reference. Divide `killed` by `killed + survived + timeout + flaky + runtime_error` and require at least 80%. Compare `summary.coverage` to the ticket 01 floor of `0.5953738910012675` (59.5374%). Use the unrounded values to decide both comparisons. |
+
+Read the final mutation JSON with `Get-Content -Raw` and `ConvertFrom-Json`. Check `completion`, `scope`, `runner`, `cache`, `elapsed_ms`, `baseline_failures`, and `errors`. Reconcile `summary.counts` with `mutants` grouped by `status` before calculating. For a fixed tested denominator, the kill shortfall is `max(0, ceiling(0.8 × denominator) − killed)`. Recalculate both gates after follow-up work because exercising previously uncovered mutants can increase the tested denominator.
+
+If either threshold misses, keep this ticket open. Group surviving, timed-out, flaky, runtime-error, and uncovered entries by status, file, and function. Use representative mutant IDs, locations, and covering tests from the report to propose focused follow-ups for parent coordination. Describe the observable behavior each proposed test would cover at an existing Vitest seam and the findings that motivate it.
+
+## Evidence for `fbb867a`
+
+The parent ran verification in the primary checkout. All paths below are relative to that checkout.
+
+- Fresh Vitest coverage passed all 198 tests and reported 83.48% lines and 76.13% branches. Coverage JSON is at `.fallow/cleanup-final-coverage/coverage-final.json`.
+- Fallow Health exited 0. The `.fallow/cleanup-final-health.json` report confirms Fallow 3.48.0, zero findings across 1,157 functions, and Istanbul coverage matched to 719 functions and all 59 input files. Thresholds were 20 cyclomatic complexity, 15 cognitive complexity, 30 CRAP, and 60 lines.
+- `npm run test:e2e -- --workers=4` passed the build and all 27 Chromium scenarios via installed Chrome.
+- The parent completed `npm run test:mutation -- --format json --output-file .fallow/mutation/cleanup-final.json` using the existing project-wide Vitest scope and `e2e/**` exclusion. The report shows Fallow 3.48.0, Vitest 5.1.1, Node v24.22.3, `scope.kind = all`, and `completion.status = complete`. With the result cache enabled, the run recorded 0 hits and 4,996 stores. Elapsed time was 5,468,387 ms (1 h 31 min 8 s). Baseline failures, errors, and sampled-out mutants were all zero.
+
+| Report status | Count |
+| --- | ---: |
+| Total | 6,685 |
+| Killed | 3,457 |
+| Survived | 1,539 |
+| Timeout | 67 |
+| Flaky | 108 |
+| Runtime error | 0 |
+| No coverage | 1,102 |
+| Pruned | 412 |
+| Pending | 0 |
+| Equivalent | 0 |
+| Compile error | 0 |
+| Not killed by target | 0 |
+
+The 6,685 mutant rows reconcile with the summary. Confirmed kills were **66.8536%** (`3457 / (3457 + 1539 + 67 + 108 + 0)`), below the **80%** gate. Fallow's built-in score was 69.6030%. Mutant coverage was **82.4326%** (reported fraction `0.8243264785589033`), above the **59.5374%** floor. At the current tested denominator of 5,171, reaching 80% requires 4,137 kills, or 680 additional confirmed kills. Even converting all 175 timeouts and flaky results to confirmed kills would leave 505 additional kills needed at that denominator. Ticket 08 remains open.
+
+## Follow-up and recheck sequence
+
+- [09 Make AI run and API mutation outcomes repeatable](09-stabilize-mutation-test-outcomes.md)
+- [10 Assert Home navigation and Thread behavior](10-assert-home-navigation-and-thread-behavior.md)
+- [11 Assert Initiative draft validation and publication](11-assert-draft-validation-and-publication.md)
+- [12 Assert Wayfinder tracker and relink behavior](12-assert-wayfinder-tracker-and-relink-behavior.md)
+- [13 Assert Thinking proposal and workflow state](13-assert-thinking-and-workflow-state.md)
+- [14 Assert Paseo recovery and report results](14-assert-paseo-recovery-and-report-results.md)
+- [15 Assert Usage Review and reminder outcomes](15-assert-usage-review-and-reminder-outcomes.md)
+
+Start with 09 on the shared AI/API fixtures while the independent UI and Wayfinder slices assess their largest survivor groups. Land fixture changes before evaluating AI run, draft, or recovery results that rely on them. Prioritize survivors that change observable outcomes, then work outward from the largest remaining tested groups. Counts identify where to look and do not predict how many kills a ticket will add.
+
+For each slice, run its existing Vitest tests with the new assertions, then run mutation checks scoped to the affected source files with the existing runner config and cache. Use comparable focused runs before and after the slice, recording exact commands, revision, selected files, per-status counts and representative IDs. Repeat targeted checks for unstable outcomes. Track confirmed kills and the tested denominator separately as results land. If the combined evidence falls short, pick additional tested survivors before spending another full run. Keep coverage under observation when tests reach previously uncovered mutants.
+
+On the next integrated candidate, regenerate Vitest coverage, check Health with the existing thresholds, and rerun the build and browser suite. Have the parent run one complete cached mutation check from the primary checkout with the unchanged project-wide scope and a fresh report path. Use that report to recalculate both acceptance thresholds before resolving 08.
