@@ -27,7 +27,7 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
     async replayOpen(status: RunObservation['status']) {
       for (let replay = 0; replay < 2; replay++) {
         await this.restart();
-        await expect.poll(this.task).toMatchObject({ status: 'open', run: { status } });
+        expect(await this.task()).toMatchObject({ status: 'open', run: { status } });
         expect(await this.pending()).toEqual([]);
       }
     },
@@ -62,6 +62,9 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
       await app.close();
       app = createApp(options);
       await app.ready();
+      // The fake adapter replays history and resolves its calls without I/O.
+      // Let the startup worker settle before reading the API, even when it skips a run.
+      await setImmediate();
     },
     async close() {
       await app.close();
@@ -71,13 +74,11 @@ function fixture(paseo: FakePaseo = new FakePaseo()) {
 }
 
 it('confirms an uncertain launch only after the owning host returns the saved session address', async () => {
-  const probedForeignHost = Promise.withResolvers<void>();
   const paseo = new class extends LostResponsePaseo {
     foreignHost = false;
 
     override async hostId() {
       if (!this.foreignHost) return super.hostId();
-      probedForeignHost.resolve();
       return 'foreign host';
     }
 
@@ -92,17 +93,15 @@ it('confirms an uncertain launch only after the owning host returns the saved se
     paseo.emit(run.agentId, { status: 'awaiting-reply' });
     paseo.foreignHost = true;
     await home.restart();
-    await probedForeignHost.promise;
-    await setImmediate();
     expect(paseo.launches).toHaveLength(1);
     paseo.foreignHost = false;
     await home.restart();
-    await expect.poll(home.task).toMatchObject({
+    expect(await home.task()).toMatchObject({
       status: 'open', run: { id: run.id, status: 'launch-uncertain' },
     });
     expect(paseo.launches).toHaveLength(2);
     await home.restart();
-    await expect.poll(home.task).toMatchObject({
+    expect(await home.task()).toMatchObject({
       status: 'open', run: { id: run.id, session: { nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId } },
     });
     expect(paseo.launches).toHaveLength(3);
@@ -135,7 +134,7 @@ it('recovers a current atomically published report after a later reply and only 
 
     for (let replay = 0; replay < 2; replay++) {
       await home.restart();
-      await expect.poll(home.pending).toMatchObject([{ id: run.id, text: result.reportMarkdown, reviewedAt: null }]);
+      expect(await home.pending()).toMatchObject([{ id: run.id, text: result.reportMarkdown, reviewedAt: null }]);
       expect(await home.task()).toMatchObject({ status: 'done', run: { id: run.id, status: 'completed' } });
     }
   } finally {
@@ -161,7 +160,7 @@ it('recovers a report from transcript history when Home recorded success before 
       status: 'turn-ended', agentId: run.agentId, turnId: 'newer-turn', outcome: 'completed', finalMessage: 'ACK',
     });
     await home.restart();
-    await expect.poll(home.pending).toMatchObject([{ id: run.id, text: 'The brass hinge fits.' }]);
+    expect(await home.pending()).toMatchObject([{ id: run.id, text: 'The brass hinge fits.' }]);
     expect(await home.task()).toMatchObject({ status: 'done' });
   } finally {
     await home.close();
@@ -310,7 +309,8 @@ it.each([true, false])('recovers an offline sidecar only when the completed turn
     });
     if (withinTurn) {
       await home.restart();
-      await expect.poll(home.pending).toMatchObject([{ id: run.id, text: 'Verified offline result.' }]);
+      expect(await home.pending()).toMatchObject([{ id: run.id, text: 'Verified offline result.' }]);
+      expect(await home.task()).toMatchObject({ status: 'done', run: { id: run.id, status: 'completed' } });
     } else {
       await home.replayOpen('awaiting-reply');
     }
@@ -319,13 +319,32 @@ it.each([true, false])('recovers an offline sidecar only when the completed turn
   }
 });
 
+it('keeps an explicit non-report turn open on reconnect even when a result file exists', async () => {
+  const paseo = new FakePaseo();
+  const home = fixture(paseo);
+  try {
+    const run = await home.launch();
+    paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'original-turn' });
+    await home.disconnect();
+    writeFileSync(run.resultPath!, JSON.stringify({
+      version: 1, kind: 'report', runId: run.id, agentId: run.agentId, reportMarkdown: 'Unconfirmed hinge report.',
+    }));
+    paseo.emit(run.agentId, {
+      status: 'turn-ended', agentId: run.agentId, turnId: 'original-turn',
+      outcome: 'completed', finalMessage: 'The comparison still needs work.',
+    });
+
+    await home.replayOpen('awaiting-reply');
+  } finally {
+    await home.close();
+  }
+});
+
 it('waits for dispatch when an unfinished AI run is actively recovering', async () => {
-  const retryEntered = Promise.withResolvers<void>();
   const retryResponse = Promise.withResolvers<void>();
   const paseo = new class extends LostResponsePaseo {
     override async launch(intent: LaunchIntent) {
       const address = await super.launch(intent);
-      retryEntered.resolve();
       await retryResponse.promise;
       return address;
     }
@@ -336,13 +355,14 @@ it('waits for dispatch when an unfinished AI run is actively recovering', async 
     paseo.emit(run.agentId, { status: 'unfinished' });
     await home.archive();
     await home.restart();
-    await retryEntered.promise;
     expect(await home.task()).toMatchObject({ run: { status: 'unfinished' } });
     expect((await home.remove()).statusCode).toBe(409);
     retryResponse.resolve();
-    await expect.poll(home.task).toMatchObject({ run: { session: { nativeUrl: expect.any(String) } } });
+    await setImmediate();
+    expect(await home.task()).toMatchObject({ run: { session: { nativeUrl: expect.any(String) } } });
     expect((await home.remove()).statusCode).toBe(204);
-    await expect.poll(() => paseo.archivedWorkspaces).toEqual([run.workspaceId]);
+    await setImmediate();
+    expect(paseo.archivedWorkspaces).toEqual([run.workspaceId]);
   } finally {
     retryResponse.resolve();
     await home.close();
