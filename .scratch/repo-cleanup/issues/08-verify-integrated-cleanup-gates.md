@@ -4,11 +4,11 @@
 
 **Blocked by:** 02 Simplify Capture and Topic workflows, 03 Simplify AI task runs and report review, 04 Strengthen Paseo recovery and workspace cleanup, 05 Simplify Initiative and ticket drafting, 06 Simplify Thinking and Wayfinder workflows, and 07 Simplify usage review and reminders.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Run the build and existing Vitest and Playwright suites. Generate fresh Vitest coverage and verify that Fallow Health exits with code 0 under the existing thresholds and analysis scope.
 - [x] Run complete project-wide mutation testing with the existing Vitest scope, exclusions, and result cache enabled. Record cache hits, elapsed time, and raw status counts. Verify that no mutants are pending and there are no baseline failures.
-- [ ] Verify a confirmed kill rate of at least 80% using the formula in the spec and mutant coverage at or above ticket 01’s recorded floor.
+- [x] Verify a confirmed kill rate of at least 80% using the formula in the spec and mutant coverage at or above ticket 01’s recorded floor.
 - [x] If either gate fails, record the remaining findings and define focused follow-up tickets. Keep this verification ticket open until both gates pass.
 
 [Source spec](../spec.md)
@@ -131,3 +131,32 @@ The integration at `90fbc7e` adds Usage Review and workflow persistence tests, a
 The test snapshot `d2a9ac3` includes the clean Thinking and AI store slices. All 456 Vitest tests passed with 89.69% line coverage and 86.64% branch coverage. Measured Fallow Health exited 0 with zero findings, and the build passed. Evidence is in `.fallow/cleanup-final-integrated-coverage/` and `.fallow/cleanup-final-integrated-health.json`.
 
 The complete scoped reports record 732 additional kills and 271 more tested mutants. Those close 515.2 of the initial gap after allowing for the larger tested denominator. In a separate controlled API replay, 53 other exact baseline IDs failed their tests on the mutant and the original source passed. The baseline outcomes for those 53 were already tested. Counting both types of evidence closes 568.2 of the initial gap. The raw comparison and replay are in `.fallow/cleanup-depth-evidence/latest-scoped-comparison.json` and `.fallow/cleanup-depth-evidence/api-depth/api-depth-exact.json`. This is the evidence for starting the full run. Ticket 08 remains open until the complete project-wide JSON verifies both thresholds.
+
+### Final verification for `adf23fd`
+
+The build, all 456 Vitest tests, and all 27 Chromium scenarios passed. Fresh Vitest coverage was 89.69% lines and 86.64% branches. Fallow Health exited 0 with zero findings under the existing thresholds (20 cyclomatic complexity, 15 cognitive complexity, 30 CRAP, and 60 lines).
+
+```powershell
+npm test -- --maxWorkers=2 --coverage '--coverage.include=src/**/*.{ts,tsx}' --coverage.reporter=json --coverage.reporter=text-summary --coverage.reportsDirectory=.fallow/cleanup-final-integrated-coverage
+fallow health --coverage .fallow/cleanup-final-integrated-coverage/coverage-final.json --format json --output-file .fallow/cleanup-final-integrated-health.json
+npm run build
+npm run test:e2e -- --workers=2
+npm run test:mutation -- --concurrency 4 --format json --output-file .fallow/mutation/cleanup-verification-adf23fd.json
+```
+
+The project-wide run exited 0 in 2 h 6 min 14 s. It used Fallow 3.48.0, Vitest 5.1.1, and Node 24.22.3 with the existing selection and exclusions. Fallow recorded 831 cache hits and 4,752 stored results. The report is complete with zero baseline failures, runner errors, sampled-out entries, or worktree changes. The counts below match all 6,685 unique mutant rows in the JSON.
+
+| Report status | Count |
+| --- | ---: |
+| Total | 6,685 |
+| Killed | 4,645 |
+| Survived | 938 |
+| Timeout | 75 |
+| Flaky | 5 |
+| No coverage | 610 |
+| Pruned | 412 |
+| Pending, runtime error, compile error, equivalent, not killed by target | 0 each |
+
+Confirmed kills reached **82.0237%** (`4645 / 5663`), 114 kills above the minimum at this tested denominator. Mutant coverage reached **90.2758%**, above the **59.5374%** floor. Fallow's built-in score was 83.4217%. The matched full reports show 939 new kills and four previous kills that timed out, for a net gain of 935. The largest remaining survivor groups are Home (`app.tsx`, 144), AI Runs (124), Wayfinder (70), and Thinking (53).
+
+Both acceptance gates passed. The staged-diff hook is tracked in [ticket 16](16-gate-staged-diff-mutation-testing.md).
