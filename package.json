@@ -11,7 +11,8 @@
     "start": "node src/server/main.ts",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
-    "test:mutation": "fallow mutation --all --config .fallow-mutation.json"
+    "test:mutation": "fallow mutation --all --config .fallow-mutation.json",
+    "test:mutation:staged": "node .githooks/staged-mutation.mjs"
   },
   "dependencies": {
     "@fastify/static": "10.1.12",

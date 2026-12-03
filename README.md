@@ -112,3 +112,25 @@ npm run test:mutation
 ```
 
 Set `HOME_TEST_CHROME_PATH` to an installed Chrome executable to use it for the Playwright checks.
+
+### Pre-commit checks
+
+With Node.js 24 on your PATH, install the dependencies and enable the repository hooks once per clone.
+
+```sh
+npm ci
+git config --local core.hooksPath .githooks
+```
+
+If your Git client uses a different PATH, set `git config --local home.nodePath "<absolute path to Node.js 24>"`.
+
+The pre-commit hook runs Fallow's staged audit, then mutation testing on the staged application-code lines. Vitest runs against a temporary copy of the entire Git index, including staged tests and configuration. It uses the dependencies installed by `npm ci`. Unstaged and untracked files stay out of the run. The hook skips mutation testing when there are no eligible mutants and blocks when eligible mutants exist but none were tested.
+
+At least 80% of tested mutants must be killed by test failures. Survivors, timeouts, flaky outcomes, and runtime errors count in the tested total. Incomplete runs and baseline or runner failures block the commit. The hook prints the counts and the path to its JSON report in the system temporary directory.
+
+```sh
+npm run test:mutation:staged
+npx --no-install fallow mutation tasks --report "<report path printed by the hook>"
+```
+
+Use the first command to rerun just the staged mutation check. The second lists surviving and uncovered mutants. Use `npm run test:mutation` for a separate project-wide run.

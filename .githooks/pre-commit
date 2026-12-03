@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+node_path=$(git config --get home.nodePath || command -v node || true)
+if [ -z "$node_path" ]; then
+  echo "Home pre-commit needs Node.js 24 on PATH. Install Node and run npm ci." >&2
+  exit 1
+fi
+
+exec "$node_path" .githooks/staged-mutation.mjs --audit
