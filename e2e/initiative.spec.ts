@@ -15,21 +15,33 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await page.getByRole('button', { name: 'Save takeaway' }).click();
 
   await page.getByText('Capture actions', { exact: true }).click();
+  await expect(page.getByText('Capture actions', { exact: true }).locator('..').getByRole('button', { name: 'Start an Initiative' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Start an Initiative' }).click();
   await page.getByRole('textbox', { name: 'Initiative name' }).fill('Repair the gate');
   await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Replace the hinge and leave room for rain.');
   await page.getByRole('button', { name: 'Start Initiative' }).click();
   await expect(page.getByRole('heading', { name: 'Repair the gate' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeVisible();
+  const initiativeUrl = new URL(page.url()).pathname;
+  await page.getByText('More', { exact: true }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start an Initiative' })).toHaveCount(0);
+  expect((await page.request.post('/api' + initiativeUrl + '/initiative', { data: { title: 'Blocked', summary: 'Blocked' } })).status()).toBe(409);
+  await page.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByRole('button', { name: 'Draft implementation tickets' })).toHaveCount(0);
   const approveBeforeLink = await page.request.post('/api' + new URL(page.url()).pathname + '/spec/approve');
   expect(approveBeforeLink.status()).toBe(409);
   const thread = page.getByRole('region', { name: 'Thread' });
-  await thread.getByRole('link', { name: 'Source Capture' }).click();
+  await thread.getByRole('link', { name: 'Source Topic' }).click();
   await expect(thread).toContainText('It sticks only when the wood swells.');
   await expect(thread).toContainText('Leave room for wet weather.');
-  await thread.getByRole('listitem').filter({ hasText: 'The gate hinge sticks after rain.' })
-    .getByText('Capture actions', { exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeVisible();
+  await page.getByRole('button', { name: 'Start an Initiative' }).click();
+  await page.getByRole('textbox', { name: 'Initiative name' }).fill('Improve the latch');
+  await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Fix the latch separately.');
+  await page.getByRole('button', { name: 'Start Initiative' }).click();
+  await thread.getByRole('link', { name: 'Source Topic' }).click();
+  await expect(thread.getByRole('link', { name: 'Improve the latch' })).toBeVisible();
   await thread.getByRole('link', { name: 'Repair the gate' }).click();
 
   await page.getByRole('button', { name: 'Add to Topic' }).click();

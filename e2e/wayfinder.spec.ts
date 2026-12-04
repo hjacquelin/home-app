@@ -20,8 +20,8 @@ test('launches from the whole Thread and reopens its Wayfinder map and ticket', 
     const saved = await page.request.post(url + '/api/captures', {
       data: { text: 'Try a garden by the south wall', requestId: randomUUID() },
     });
-    const { id, captures } = await saved.json();
-    const initiative = await (await page.request.post(url + `/api/topics/${id}/captures/${captures[0].id}/initiative`, { data: { title: 'Garden work', summary: 'Plan the garden' } })).json();
+    const { id } = await saved.json();
+    const initiative = await (await page.request.post(url + `/api/topics/${id}/initiative`, { data: { title: 'Garden work', summary: 'Plan the garden' } })).json();
     await page.goto(url + '/topics/' + initiative.id);
     await expect(page.getByRole('button', { name: 'Explore with Wayfinder' })).toBeVisible();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
@@ -60,3 +60,4 @@ test('launches from the whole Thread and reopens its Wayfinder map and ticket', 
     await app.close();
   }
 });
+

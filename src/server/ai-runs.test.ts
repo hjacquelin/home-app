@@ -149,7 +149,7 @@ it('keeps a repository-only Initiative override out of the global Paseo project'
       method: 'POST', url: '/api/captures', payload: { text: 'The gate', requestId: randomUUID() },
     })).json();
     const initiative = (await app.inject({
-      method: 'POST', url: '/api/topics/' + source.id + '/captures/' + source.captures[0].id + '/initiative',
+      method: 'POST', url: '/api/topics/' + source.id + '/initiative',
       payload: { title: 'Gate', summary: 'Repair the hinge' },
     })).json();
     initiativeProjects[initiative.id] = { repository: 'C:/Gate' };

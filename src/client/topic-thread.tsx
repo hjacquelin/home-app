@@ -38,7 +38,6 @@ interface ThreadActions {
   startingTask: string | null;
   onRunTask: (taskId: string) => void;
   onMarkTaskDone: (taskId: string) => void;
-  onStartInitiative: (captureId: string) => void;
   onThink: (captureId: string) => void;
   wayfinder: WayfinderRun[];
   onWayfinder: () => void;
@@ -65,16 +64,13 @@ function ReportEntry({ entry }: { entry: EntryOf<'report'> }) {
   );
 }
 
-function CaptureActions({ id, busy, onThink, linkedCaptures, onStartInitiative }:
-  Pick<ThreadActions, 'busy' | 'onThink' | 'onWayfinder' | 'onStartInitiative' | 'wayfinder'> & {
+function CaptureActions({ id, busy, onThink }:
+  Pick<ThreadActions, 'busy' | 'onThink'> & {
     id: string;
-    linkedCaptures: Set<string | null>;
   }) {
   return (
     <ActionMenu label="Capture actions" className="capture-actions">
       <button type="button" disabled={busy} onClick={() => onThink(id)}>Think it through with AI</button>
-      <button type="button" disabled={busy || linkedCaptures.has(id)}
-        onClick={() => onStartInitiative(id)}>Start an Initiative</button>
     </ActionMenu>
   );
 }
@@ -82,8 +78,8 @@ function CaptureActions({ id, busy, onThink, linkedCaptures, onStartInitiative }
 function InitiativeLinks({ entry, navigate }: Pick<ThreadProps, 'navigate'> & { entry: EntryOf<'initiative-started' | 'initiative-linked' | 'spec-linked'> }) {
   return (
     <div className="actions">
-      {entry.kind === 'initiative-started' && entry.sourceTopicId && entry.sourceCaptureId && (
-        <PageLink className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`} navigate={navigate}>Source Capture</PageLink>
+      {entry.kind === 'initiative-started' && entry.sourceTopicId && (
+        <PageLink className="button" href={`/topics/${entry.sourceTopicId}`} navigate={navigate}>Source Topic</PageLink>
       )}
       {entry.kind === 'initiative-linked' && (
         <PageLink className="button" href={'/topics/' + entry.initiativeTopicId} navigate={navigate}>{entry.text}</PageLink>
@@ -122,10 +118,9 @@ function TaskActions({ entry, startingTask, completingTask, busy, onRunTask, onM
   );
 }
 
-function EntryContent({ entry, actions, linkedCaptures }: {
+function EntryContent({ entry, actions }: {
   entry: ThreadEntry;
   actions: ThreadActions;
-  linkedCaptures: Set<string | null>;
 }) {
   switch (entry.kind) {
     case 'report':
@@ -137,7 +132,7 @@ function EntryContent({ entry, actions, linkedCaptures }: {
     case 'capture':
       return <>
         <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">{entry.text}</p>
-        <CaptureActions id={entry.id} {...actions} linkedCaptures={linkedCaptures} />
+        <CaptureActions id={entry.id} {...actions} />
       </>;
     default:
       return <p className="wording">{entry.text}</p>;
@@ -178,7 +173,6 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
   const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
   const latest = additions.at(-1);
   const pending = entries.filter(entry => entry.kind === 'report').filter(report => !report.reviewedAt);
-  const linkedCaptures = new Set(entries.flatMap(entry => entry.kind === 'initiative-linked' ? [entry.sourceCaptureId] : []));
   const countText = newCount === 1 ? '1 new entry' : newCount ? `${newCount} new entries` : 'No new entries';
   const summary = previousVisit ? `${countText} since your last visit.` :
     newCount ? `${newCount} ${newCount === 1 ? 'addition' : 'additions'} to this Topic.` : 'No additions yet.';
@@ -202,7 +196,7 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
               <li key={entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
                 <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
                 <strong>{labels[entry.kind]}</strong>
-                <EntryContent entry={entry} actions={actions} linkedCaptures={linkedCaptures} />
+                <EntryContent entry={entry} actions={actions} />
                 {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
                 <EntryLinks entry={entry} navigate={navigate} />
                 {entry.kind === 'task' && <TaskActions entry={entry} {...actions} />}
