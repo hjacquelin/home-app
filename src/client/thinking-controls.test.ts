@@ -65,13 +65,13 @@ test('Thinking shares selected Topics and retries with the same request ID', asy
       captures: [{ topicId: 'topic', preview: 'Current Topic' }, { topicId: 'other', title: 'Gate', preview: 'Measure it' }],
       initiatives: [{ topicId: 'initiative', preview: 'Leave private' }],
     });
-    expect(url).toBe('/api/topics/topic/captures/source/thinking');
+    expect(url).toBe('/api/topics/topic/thinking');
     launches.push(JSON.parse(String(init?.body)));
     if (launches.length === 1) return Response.json({ message: 'Please retry.' }, { status: 503 });
     return Response.json(topic);
   });
   try {
-    await act(async () => root.render(createElement(AiContextForm, { topicId: 'topic', captureId: 'source', onStarted, onCancel: vi.fn() })));
+    await act(async () => root.render(createElement(AiContextForm, { topicId: 'topic', onStarted, onCancel: vi.fn() })));
     expect(container.textContent).not.toContain('Current Topic');
     expect(container.textContent).toContain('Gate · Measure it');
     const [selected, privateTopic] = container.querySelectorAll('input');

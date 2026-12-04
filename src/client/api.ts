@@ -42,8 +42,8 @@ export const startWayfinder = (topicId: string, captureId: string, requestId: st
     body: JSON.stringify({ requestId }),
   });
 
-export const startThinking = (topicId: string, captureId: string, includedTopicIds: string[], requestId: string) =>
-  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/thinking`, {
+export const startThinking = (topicId: string, includedTopicIds: string[], requestId: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/thinking`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ includedTopicIds, requestId }),

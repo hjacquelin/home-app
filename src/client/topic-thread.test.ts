@@ -40,7 +40,7 @@ async function show(entries: Props['entries'], overrides: Partial<Props> = {}) {
   await act(() => root.render(createElement(TopicThread, {
     entries, previousVisit: null, busy: false, completingTask: null, startingTask: null,
     navigate: vi.fn(), onRunTask: runTask, onMarkTaskDone: markTaskDone,
-    onThink: vi.fn(), onWayfinder: vi.fn(), onStartInitiative: vi.fn(), ...overrides,
+    onWayfinder: vi.fn(), onStartInitiative: vi.fn(), ...overrides,
   })));
 }
 

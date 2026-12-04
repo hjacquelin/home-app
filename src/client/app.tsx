@@ -279,7 +279,7 @@ function useTopicArchive(id: string, archived: boolean, navigate: Navigate, fini
   return { changingArchive, archiveError, changeArchive, removeTopic };
 }
 
-type TopicEditor = TopicEdit | 'capture' | 'link-spec' | { captureId: string } | { thinkingCaptureId: string } | { taskId: string };
+type TopicEditor = TopicEdit | 'capture' | 'link-spec' | { captureId: string } | 'thinking' | { taskId: string };
 
 function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   editing: TopicEditor;
@@ -295,13 +295,12 @@ function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   if (editing === 'link-spec') {
     return <InitiativeForm topicId={id} onSaved={updated => finish(updated, 'Spec linked.')} onCancel={cancel} />;
   }
+  if (editing === 'thinking') {
+    return <AiContextForm topicId={id} onStarted={updated => finish(updated, '')} onCancel={cancel} />;
+  }
   if (typeof editing === 'object') {
     if ('taskId' in editing) {
       return <AiContextForm topicId={id} taskId={editing.taskId}
-        onStarted={updated => finish(updated, '')} onCancel={cancel} />;
-    }
-    if ('thinkingCaptureId' in editing) {
-      return <AiContextForm topicId={id} captureId={editing.thinkingCaptureId}
         onStarted={updated => finish(updated, '')} onCancel={cancel} />;
     }
     return <InitiativeForm topicId={id} captureId={editing.captureId}
@@ -474,6 +473,7 @@ function TopicScreen({ id, savedTopic, navigate }: {
       errors={[archiveError, draftError, launchError, completionError, decisionError]}
       onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}>
       {topic && <>
+        {!archived && <button type="button" disabled={busy} onClick={() => setEditing('thinking')}>Think it through with AI</button>}
         <ThinkingResults topic={topic} busy={readOnly} onDecision={decide} />
         <TopicThread
           entries={topic.thread}
@@ -487,7 +487,6 @@ function TopicScreen({ id, savedTopic, navigate }: {
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
           onStartInitiative={captureId => setEditing({ captureId })}
-          onThink={thinkingCaptureId => setEditing({ thinkingCaptureId })}
         />
         <TopicDraftActions topic={topic} disabled={readOnly} approving={approvingSpec} onApproving={setApprovingSpec}
           onDraft={startDraft} onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />

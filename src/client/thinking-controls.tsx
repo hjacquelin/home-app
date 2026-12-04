@@ -27,7 +27,7 @@ function ContextChoices({ choices, included, disabled, onToggle }: {
   );
 }
 
-export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel }: {
+export function AiContextForm({ topicId, taskId, onStarted, onCancel }: {
   topicId: string;
   captureId?: string;
   taskId?: string;
@@ -57,7 +57,7 @@ export function AiContextForm({ topicId, captureId, taskId, onStarted, onCancel 
     setStarting(true);
     setLaunchError('');
     try {
-      onStarted(await (taskId ? runAiTask(topicId, taskId, included) : startThinking(topicId, captureId!, included, requestId)));
+      onStarted(await (taskId ? runAiTask(topicId, taskId, included) : startThinking(topicId, included, requestId)));
     } catch (error) {
       setLaunchError(error instanceof Error ? error.message : 'Home couldn’t confirm the session. Try again.');
       setStarting(false);
@@ -115,7 +115,7 @@ export function ThinkingResults({ topic, busy, onDecision }: {
         const task = completion ? topic.thread.find(entry => entry.kind === 'task' && entry.id === result.taskId) : null;
         return (
           <section key={id} className="resume-summary">
-            <a href={'#capture-' + captureId}>Source Capture</a>
+            {captureId && <a href={'#capture-' + captureId}>Source Capture</a>}
             {result && <p className="wording">{result.text}</p>}
             {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
             {task && <a href={'#task-' + task.id}>{task.text}</a>}

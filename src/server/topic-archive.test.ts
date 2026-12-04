@@ -100,7 +100,7 @@ test('rejects archived material selected as context by a stale client', async ()
     const contextUrl = '/api/topics/' + context.id;
     await app.inject({ method: 'POST', url: contextUrl + '/archive' });
     expect((await app.inject({ method: 'POST', url: runUrl, payload: included })).statusCode).toBe(409);
-    expect((await app.inject({ method: 'POST', url: url + '/captures/' + current.captures[0].id + '/thinking',
+    expect((await app.inject({ method: 'POST', url: url + '/thinking',
       payload: { ...included, requestId: randomUUID() },
     })).statusCode).toBe(409);
     expect((await app.inject({ method: 'POST', url: '/api/usage-review/runs',

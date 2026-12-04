@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ async function save(app: FastifyInstance, text: string) {
 }
 
 function thinkingUrl(topic: Topic) {
-  return `/api/topics/${topic.id}/captures/${topic.captures[0].id}/thinking`;
+  return `/api/topics/${topic.id}/thinking`;
 }
 
 function decisionUrl(topic: Topic, runId: string) {
@@ -44,6 +45,8 @@ test('thinking can start with a focused question and only shares explicitly sele
     await app.inject({ method: 'POST', url: thinkingUrl(topic), payload });
     expect(paseo.launches).toHaveLength(1);
     const run = paseo.launches[0];
+    expect(run.taskId).toBe(payload.requestId);
+    expect(run.task).toBe('Think it through with AI');
     expect(run.context).toContain('The hallway.');
     expect(run.context).toContain('The entryway gets dark at night.');
     expect(run.context).not.toContain('Private unrelated idea.');
@@ -74,7 +77,7 @@ test('thinking can start with a focused question and only shares explicitly sele
       const approved = await app.inject({ method: 'POST', url, payload: { decision: 'accept' } });
       expect(approved.statusCode).toBe(200);
       expect(approved.json<Topic>().thread.filter(entry => entry.kind === 'task')).toMatchObject([
-        { sourceCaptureId: topic.captures[0].id, owner: 'user', status: 'open', text: 'List dark areas of the hallway.' },
+        { owner: 'user', status: 'open', text: 'List dark areas of the hallway.' },
       ]);
     }
   } finally {
@@ -153,9 +156,9 @@ test('an accepted plan stays in the Thread after restart', async () => {
     const launched = await start(thinkingUrl(topic), { requestId });
     expect(launched.statusCode).toBe(202);
     expect(launched.json<Topic>().thinking).toMatchObject([
-      { id: requestId, captureId: topic.captures[0].id, status: 'running' },
+      { id: requestId, captureId: null, status: 'running' },
     ]);
-    expect((await start(captureUrl + '/' + relatedCapture.id + '/thinking', { requestId })).statusCode).toBe(409);
+    expect((await start(captureUrl + '/' + relatedCapture.id + '/thinking', { requestId })).statusCode).toBe(404);
     const run = result(paseo, plan);
     const other = await save(app, 'A separate project.');
     expect((await start(thinkingUrl(other), { requestId })).statusCode).toBe(409);
@@ -169,7 +172,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     const pending = (await app.inject(topicUrl)).json<Topic>();
     expect(pending.thread).toEqual(withNote.thread);
     expect(pending.thinking).toMatchObject([
-      { id: run.id, captureId: topic.captures[0].id, status: 'ready', result: plan },
+      { id: run.id, captureId: null, status: 'ready', result: plan },
     ]);
     const approved = await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
@@ -182,7 +185,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     expect(reopened.thinking ?? []).toHaveLength(0);
     expect(reopened.thread).toMatchObject([
       ...withNote.thread,
-      { ...plan, sourceCaptureId: topic.captures[0].id },
+      { ...plan, sourceCaptureId: null },
     ]);
     expect((await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'decline' },
@@ -349,6 +352,9 @@ test('rejects invalid Thinking requests without opening a session', async () => 
     ]) {
       expect((await start(payload)).statusCode).toBe(400);
     }
+    const missingTopic = await start({ requestId }, '/api/topics/' + randomUUID() + '/thinking');
+    expect(missingTopic.statusCode).toBe(404);
+    expect(missingTopic.json()).toEqual({ message: 'Topic not found.' });
     const foreignCapture = '/api/topics/' + topic.id + '/captures/' + other.captures[0].id + '/thinking';
     expect((await start({ requestId }, foreignCapture)).statusCode).toBe(404);
     expect((await start({ requestId, includedTopicIds: [randomUUID()] })).statusCode).toBe(404);
@@ -357,5 +363,50 @@ test('rejects invalid Thinking requests without opening a session', async () => 
     expect((await app.inject('/api/topics/' + topic.id)).json<Topic>().thinking ?? []).toEqual([]);
   } finally {
     await app.close();
+  }
+});
+
+
+test('migrates existing Capture thinking sessions and retains their conversation', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-thinking-migration-'));
+  const databasePath = join(directory, 'home.sqlite');
+  const paseo = new FakePaseo();
+  let app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'A previous conversation');
+    const requestId = randomUUID();
+    await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId } });
+    result(paseo, { kind: 'question', text: 'What next?' });
+    await app.close();
+    const db = new DatabaseSync(databasePath);
+    db.prepare('UPDATE thinking_sessions SET capture_id = ? WHERE id = ?').run(topic.captures[0].id, requestId);
+    db.exec(`
+      CREATE TEMP TABLE saved_turns AS SELECT * FROM thinking_turns;
+      DROP TABLE thinking_turns;
+      ALTER TABLE thinking_sessions RENAME TO new_sessions;
+      CREATE TABLE thinking_sessions (
+        id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES ai_workspaces(topic_id),
+        capture_id TEXT NOT NULL REFERENCES captures(id), included_topic_ids TEXT NOT NULL, context TEXT NOT NULL,
+        agent_id TEXT NOT NULL UNIQUE, model TEXT, host_id TEXT,
+        session_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (session_confirmed IN (0, 1)),
+        status TEXT NOT NULL, result TEXT, decision TEXT CHECK (decision IN ('accept', 'decline')),
+        decided_at TEXT, task_id TEXT UNIQUE REFERENCES tasks(id)
+      ) STRICT;
+      INSERT INTO thinking_sessions SELECT * FROM new_sessions;
+      DROP TABLE new_sessions;
+      CREATE INDEX thinking_by_topic ON thinking_sessions(topic_id);
+      CREATE TABLE thinking_turns (session_id TEXT NOT NULL REFERENCES thinking_sessions(id), turn_id TEXT NOT NULL,
+        PRIMARY KEY (session_id, turn_id)) STRICT;
+      INSERT INTO thinking_turns SELECT * FROM saved_turns;
+      DROP TABLE saved_turns;
+    `);
+    db.close();
+    app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+    const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+    expect(reopened.thinking).toMatchObject([{ id: requestId, captureId: topic.captures[0].id, result: { text: 'What next?' } }]);
+    expect((await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/thinking', payload: { requestId: randomUUID() } })).statusCode).toBe(202);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true });
   }
 });

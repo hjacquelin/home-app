@@ -39,7 +39,6 @@ interface ThreadActions {
   onRunTask: (taskId: string) => void;
   onMarkTaskDone: (taskId: string) => void;
   onStartInitiative: (captureId: string) => void;
-  onThink: (captureId: string) => void;
   wayfinder: WayfinderRun[];
   onWayfinder: (captureId: string) => void;
 }
@@ -65,14 +64,13 @@ function ReportEntry({ entry }: { entry: EntryOf<'report'> }) {
   );
 }
 
-function CaptureActions({ id, busy, onThink, wayfinder, onWayfinder, linkedCaptures, onStartInitiative }:
-  Pick<ThreadActions, 'busy' | 'onThink' | 'onWayfinder' | 'onStartInitiative' | 'wayfinder'> & {
+function CaptureActions({ id, busy, wayfinder, onWayfinder, linkedCaptures, onStartInitiative }:
+  Pick<ThreadActions, 'busy' | 'onWayfinder' | 'onStartInitiative' | 'wayfinder'> & {
     id: string;
     linkedCaptures: Set<string | null>;
   }) {
   return (
     <ActionMenu label="Capture actions" className="capture-actions">
-      <button type="button" disabled={busy} onClick={() => onThink(id)}>Think it through with AI</button>
       {!wayfinder.some(run => run.sourceCaptureId === id && run.status !== 'completed' && run.status !== 'no-map') &&
         <button type="button" disabled={busy} onClick={() => onWayfinder(id)}>Explore with Wayfinder</button>}
       <button type="button" disabled={busy || linkedCaptures.has(id)}
