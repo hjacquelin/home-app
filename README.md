@@ -104,6 +104,8 @@ The physical Pixel checks are pending. After time away, start from Home with a s
 
 ## Tests
 
+In a fresh Windows worktree, run `./scripts/setup-worktree.ps1` in PowerShell to resolve Node.js 24, install the locked dependencies, and check the Playwright browser. Run the following commands in the same shell to reuse its PATH and browser settings.
+
 ```powershell
 npm test
 npx playwright install chromium
@@ -127,6 +129,8 @@ If your Git client uses a different PATH, set `git config --local home.nodePath 
 The pre-commit hook runs Fallow's staged audit, then mutation testing on the staged application-code lines. Vitest runs against a temporary copy of the entire Git index, including staged tests and configuration. It uses the dependencies installed by `npm ci`. Unstaged and untracked files stay out of the run. The hook skips mutation testing when there are no eligible mutants and blocks when eligible mutants exist but none were tested.
 
 At least 80% of tested mutants must be killed by test failures. Survivors, timeouts, flaky outcomes, and runtime errors count in the tested total. Incomplete runs and baseline or runner failures block the commit. The hook prints the counts and the path to its JSON report in the system temporary directory.
+
+If Fallow times out during runner setup, retry in the same shell with `HOME_MUTATION_CONCURRENCY` to limit workers or `HOME_MUTATION_SETUP_TIMEOUT_SECONDS` to extend the setup deadline. Both accept positive integers. With neither set, Fallow uses half the logical cores and a two-minute setup deadline. The hook prints the overrides used for the run, and the same verification rules apply.
 
 ```sh
 npm run test:mutation:staged
