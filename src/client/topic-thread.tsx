@@ -41,7 +41,7 @@ interface ThreadActions {
   onStartInitiative: (captureId: string) => void;
   onThink: (captureId: string) => void;
   wayfinder: WayfinderRun[];
-  onWayfinder: (captureId: string) => void;
+  onWayfinder: () => void;
 }
 
 interface ThreadProps extends Omit<ThreadActions, 'wayfinder'> {
@@ -65,7 +65,7 @@ function ReportEntry({ entry }: { entry: EntryOf<'report'> }) {
   );
 }
 
-function CaptureActions({ id, busy, onThink, wayfinder, onWayfinder, linkedCaptures, onStartInitiative }:
+function CaptureActions({ id, busy, onThink, linkedCaptures, onStartInitiative }:
   Pick<ThreadActions, 'busy' | 'onThink' | 'onWayfinder' | 'onStartInitiative' | 'wayfinder'> & {
     id: string;
     linkedCaptures: Set<string | null>;
@@ -73,8 +73,6 @@ function CaptureActions({ id, busy, onThink, wayfinder, onWayfinder, linkedCaptu
   return (
     <ActionMenu label="Capture actions" className="capture-actions">
       <button type="button" disabled={busy} onClick={() => onThink(id)}>Think it through with AI</button>
-      {!wayfinder.some(run => run.sourceCaptureId === id && run.status !== 'completed' && run.status !== 'no-map') &&
-        <button type="button" disabled={busy} onClick={() => onWayfinder(id)}>Explore with Wayfinder</button>}
       <button type="button" disabled={busy || linkedCaptures.has(id)}
         onClick={() => onStartInitiative(id)}>Start an Initiative</button>
     </ActionMenu>
@@ -155,7 +153,7 @@ function EntryLinks({ entry, navigate }: { entry: ThreadEntry; navigate: Navigat
     case 'wayfinder-map':
       return <div className="actions">
         <a className="button" href={wayfinderPath(entry.id)}>{entry.text}</a>
-        <SourceCapture id={entry.sourceCaptureId} />
+        {entry.sourceCaptureId && <SourceCapture id={entry.sourceCaptureId} />}
       </div>;
     case 'plan':
     case 'task':

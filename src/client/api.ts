@@ -35,8 +35,8 @@ export async function deleteTopic(id: string): Promise<void> {
 export const getTopic = (id: string, signal: AbortSignal) =>
   readJson<Topic>('/api/topics/' + encodeURIComponent(id), { signal });
 
-export const startWayfinder = (topicId: string, captureId: string, requestId: string) =>
-  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/wayfinder`, {
+export const startWayfinder = (topicId: string, requestId: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/wayfinder`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId }),

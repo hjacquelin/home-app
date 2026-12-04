@@ -13,7 +13,7 @@ import { ReminderControls } from './reminder-settings.tsx';
 import { AiContextForm, ThinkingResults } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
-import { WayfinderScreen } from './wayfinder.tsx';
+import { WayfinderSession, WayfinderScreen } from './wayfinder.tsx';
 import { TopicThread } from './topic-thread.tsx';
 import { UsageReviewResultScreen, UsageReviewScreen } from './usage-review.tsx';
 
@@ -400,12 +400,12 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
     }
   }
 
-  async function explore(captureId: string) {
+  async function explore() {
     if (busy) return;
     setStartingWayfinder(true);
     setLaunchError('');
     try {
-      setTopic(await startWayfinder(id, captureId, crypto.randomUUID()));
+      setTopic(await startWayfinder(id, crypto.randomUUID()));
     } catch {
       setLaunchError('Home couldn’t confirm the AI run. Try again.');
     } finally {
@@ -422,6 +422,10 @@ function thinkingApprovalNotice(kind: string | undefined) {
     case 'completion': return 'Task marked done.';
     default: return 'Task added.';
   }
+}
+
+function TopicWayfinderSessions({ topic, busy, explore }: { topic: Topic; busy: boolean; explore: () => void }) {
+  return <>{!topic.archivedAt && <button type="button" disabled={busy} onClick={explore}>Explore with Wayfinder</button>}{topic.wayfinder?.filter(run => !run.sourceCaptureId).map(run => <WayfinderSession key={run.id} run={run} />)}</>;
 }
 
 function TopicScreen({ id, savedTopic, navigate }: {
@@ -475,6 +479,8 @@ function TopicScreen({ id, savedTopic, navigate }: {
       onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}>
       {topic && <>
         <ThinkingResults topic={topic} busy={readOnly} onDecision={decide} />
+
+        <TopicWayfinderSessions topic={topic} busy={busy} explore={explore} />
         <TopicThread
           entries={topic.thread}
           wayfinder={topic.wayfinder}
@@ -553,3 +559,4 @@ export function App() {
     </>
   );
 }
+

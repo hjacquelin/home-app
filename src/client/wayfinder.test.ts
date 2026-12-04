@@ -31,6 +31,21 @@ test('a reopened map links the source Capture, Spec and numbered child in the sa
   }
 });
 
+test('a Topic exploration links back to its Topic', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ captureUrl: '/topics/topic', hasSpec: false, markdown: '# Map' })));
+  try {
+    await act(async () => root.render(createElement(WayfinderScreen, { id: 'run', spec: false })));
+    expect(container.querySelector('a')?.textContent).toBe('Source Topic');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/topics/topic');
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 test('an unavailable Wayfinder reference offers relinking and shows a rejected path', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.body.appendChild(document.createElement('div'));

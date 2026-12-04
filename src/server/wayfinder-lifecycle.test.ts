@@ -40,6 +40,7 @@ async function fixture(options: { tracker?: 'missing' | 'file' | 'separate'; con
   const start = (id: string = randomUUID(), url = topicUrl, source = captureId) => app.inject({
     method: 'POST', url: url + '/captures/' + source + '/wayfinder', payload: { requestId: id },
   });
+  const startTopic = (id: string, url = topicUrl) => app.inject({ method: 'POST', url: url + '/wayfinder', payload: { requestId: id } });
   const current = async () => (await app.inject(topicUrl)).json();
   const write = (path: string, body: string | Buffer) => {
     const file = join(tracker, path);
@@ -57,11 +58,30 @@ async function fixture(options: { tracker?: 'missing' | 'file' | 'separate'; con
     await app.ready();
   };
   const request = (method: 'POST' | 'DELETE', path: string) => app.inject({ method, url: topicUrl + path });
-  return { paseo, tracker, topic, topicUrl, captureId, capture, start, current, write, doc, relink, restart, request };
+  return { paseo, tracker, topic, topicUrl, captureId, capture, start, startTopic, current, write, doc, relink, restart, request };
 }
 
 const mapPath = '.scratch/plan-2/map.md';
 const mapText = '# Plan two   \nLabels: wayfinder:map\n';
+
+test('starts a Topic exploration with its Thread and reopens its map from the Topic', async () => {
+  const f = await fixture();
+  const id = randomUUID();
+  expect((await f.startTopic(id)).statusCode).toBe(202);
+  expect(f.paseo.launches).toHaveLength(1);
+  const run = f.paseo.launches[0];
+  expect(run.taskId).toBe(f.topic.id);
+  expect(JSON.parse(run.context)).toMatchObject({ topic: { id: f.topic.id, thread: [expect.objectContaining({ text: 'Explore a decision' })] } });
+  expect((await f.current()).wayfinder).toContainEqual(expect.objectContaining({ id, sourceCaptureId: null }));
+  expect((await f.startTopic(id)).statusCode).toBe(202);
+  expect(f.paseo.launches).toHaveLength(1);
+  const other = await f.capture();
+  expect((await f.startTopic(id, '/api/topics/' + other.id)).statusCode).toBe(409);
+  f.write(mapPath, mapText);
+  f.paseo.emit(run.agentId, { status: 'turn-ended', agentId: run.agentId, turnId: 'done', outcome: 'completed', finalMessage: JSON.stringify({ version: 1, runId: id, agentId: run.agentId, kind: 'wayfinder_map', path: mapPath }) });
+  expect((await f.doc(id)).json()).toMatchObject({ captureUrl: '/topics/' + f.topic.id });
+  expect((await f.current()).thread).toContainEqual(expect.objectContaining({ kind: 'wayfinder-map', sourceCaptureId: null }));
+});
 
 test.each(['missing', 'file', 'disabled'] as const)('reports an unavailable tracker for %s configuration', async configuration => {
   const f = await fixture(configuration === 'disabled' ? { configured: false } : { tracker: configuration });
