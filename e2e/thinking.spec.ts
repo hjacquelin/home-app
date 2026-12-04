@@ -15,8 +15,7 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
   await page.goto('/topics/' + id);
   const think = page.getByRole('button', { name: 'Think it through with AI' });
   await expect(think).toBeVisible();
-  await page.getByText('Capture actions', { exact: true }).first().click();
-  await expect(page.locator('.capture-actions').first().getByRole('button', { name: 'Think it through with AI' })).toHaveCount(0);
+  await expect(page.getByText('Capture actions', { exact: true })).toHaveCount(0);
   await think.click();
   await expect(paseo.launches).toHaveLength(0);
   await page.getByLabel('The outside hardware is brass.').check();
@@ -92,7 +91,7 @@ test('hides Archived Topics from new context choices and explains a stale select
 
 test('starts from an Initiative Topic without Captures and blocks Archived Topics', async ({ page, paseo }) => {
   const source = await (await page.request.post('/api/captures', { data: { text: 'Gate work', requestId: randomUUID() } })).json();
-  const initiative = await (await page.request.post('/api/topics/' + source.id + '/captures/' + source.captures[0].id + '/initiative', {
+  const initiative = await (await page.request.post('/api/topics/' + source.id + '/initiative', {
     data: { title: 'Repair gate', summary: 'A separate project', specReference: '' },
   })).json();
   await page.goto('/topics/' + initiative.id);

@@ -93,9 +93,9 @@ export class WorkflowStore {
     this.usageReview = new UsageReviewStore(this.database);
   }
 
-  startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
+  startInitiative(topicId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
     return immediateTransaction(this.database, () => {
-      const result = this.initiatives.start(topicId, captureId, title, summary, specReference, createdAt);
+      const result = this.initiatives.start(topicId, title, summary, specReference, createdAt);
       return result && { created: result.created, topic: this.getTopic(result.id)! };
     });
   }
@@ -345,6 +345,7 @@ export class WorkflowStore {
       this.database.prepare('DELETE FROM topic_revisits WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM topic_thread_entries WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM tasks WHERE topic_id = ?').run(id);
+      this.database.prepare('UPDATE initiatives SET source_topic_id = NULL WHERE source_topic_id = ?').run(id);
       this.database.prepare('DELETE FROM initiatives WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM captures WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM topics WHERE id = ?').run(id);

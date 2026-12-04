@@ -32,6 +32,10 @@ function trackerLink(href: string, mapUrl: string, page: 'map' | 'child' | 'spec
   return mapUrl + '/child/' + encodeURIComponent(ticket);
 }
 
+function sourceLabel(url: string) {
+  return url.includes('#capture-') ? 'Source Capture' : 'Source Topic';
+}
+
 export function WayfinderScreen({ id, child, spec }: { id: string; child?: string; spec: boolean }) {
   const [document, setDocument] = useState<DocumentResult | null>(null);
   const [path, setPath] = useState('');
@@ -76,7 +80,7 @@ export function WayfinderScreen({ id, child, spec }: { id: string; child?: strin
   if (!document) return <p role="status">Loading Wayfinder…</p>;
   return (
     <>
-      {document.captureUrl && <a href={document.captureUrl}>Source Capture</a>}
+      {document.captureUrl && <a href={document.captureUrl}>{sourceLabel(document.captureUrl)}</a>}
       {(child || spec) && <p><a href={mapUrl}>Wayfinder map</a></p>}
       {!child && !spec && 'markdown' in document && document.hasSpec && (
         <p><a href={mapUrl + '/spec'}>Open Spec</a></p>
