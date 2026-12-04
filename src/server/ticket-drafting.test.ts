@@ -71,7 +71,7 @@ test.each([true, false])('drafts approved tickets and archives only established 
       method: 'POST', url: '/api/captures', payload: { text: 'Fix the gate', requestId: randomUUID() },
     })).json();
     const initiative = (await app.inject({
-      method: 'POST', url: `/api/topics/${capture.id}/captures/${capture.captures[0].id}/initiative`,
+      method: 'POST', url: `/api/topics/${capture.id}/initiative`,
       payload: { title: 'Repair the gate', summary: 'Keep the gate usable', specReference: 'https://example.com/spec' },
     })).json();
     ai.initiativeProjects[initiative.id] = { repository: dedicated, projectId: 'gate-project' };
@@ -196,7 +196,7 @@ test('Home fails closed when the Paseo adapter cannot isolate ticket drafts', as
       method: 'POST', url: '/api/captures', payload: { text: 'Fix the gate', requestId: randomUUID() },
     })).json();
     const initiative = (await app.inject({
-      method: 'POST', url: `/api/topics/${capture.id}/captures/${capture.captures[0].id}/initiative`,
+      method: 'POST', url: `/api/topics/${capture.id}/initiative`,
       payload: { title: 'Repair the gate', summary: 'Keep it usable', specReference: 'https://example.com/spec' },
     })).json();
     const base = '/api/topics/' + initiative.id;
@@ -234,7 +234,7 @@ function draftLifecycleFixture(draft: FakePaseo, persistent = false, mappedProje
         payload: { text: 'Fix the gate', requestId: randomUUID() },
       })).json();
       const initiative = (await app.inject({
-        method: 'POST', url: '/api/topics/' + capture.id + '/captures/' + capture.captures[0].id + '/initiative',
+        method: 'POST', url: '/api/topics/' + capture.id + '/initiative',
         payload: { title: 'Repair the gate', summary: 'Keep the gate usable', specReference: 'https://example.com/spec' },
       })).json();
       const url = '/api/topics/' + initiative.id;

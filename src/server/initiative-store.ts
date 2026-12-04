@@ -19,10 +19,9 @@ interface InitiativeRow {
 
 const selectInitiative = `
   SELECT initiatives.topic_id AS id, topics.title, initiatives.summary, initiatives.created_at AS createdAt,
-    captures.topic_id AS sourceTopicId, captures.id AS sourceCaptureId, spec_reference AS specReference,
+    initiatives.source_topic_id AS sourceTopicId, NULL AS sourceCaptureId, spec_reference AS specReference,
     spec_linked_at AS specLinkedAt, spec_linked_at_creation AS specLinkedAtCreation, spec_approved_at AS specApprovedAt
   FROM initiatives JOIN topics ON topics.id = initiatives.topic_id
-  LEFT JOIN captures ON captures.id = initiatives.source_capture_id
 `;
 
 export class InitiativeStore {
@@ -33,7 +32,7 @@ export class InitiativeStore {
     const createTable = `
       CREATE TABLE initiatives (
         topic_id TEXT PRIMARY KEY REFERENCES topics(id),
-        source_capture_id TEXT UNIQUE REFERENCES captures(id) ON DELETE SET NULL,
+        source_topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL,
         summary TEXT NOT NULL,
         created_at TEXT NOT NULL,
         spec_reference TEXT,
@@ -45,29 +44,27 @@ export class InitiativeStore {
       ) STRICT;
     `;
     immediateTransaction(database, () => {
-      const source = database.prepare("SELECT [notnull] FROM pragma_table_info('initiatives') WHERE name = 'source_capture_id'").get();
-      if (!source) database.exec(createTable);
-      else if (source.notnull) database.exec(`
-        ALTER TABLE initiatives RENAME TO initiatives_before_topic_deletion;
+      const columns = database.prepare("PRAGMA table_info('initiatives')").all();
+      if (!columns.length) database.exec(createTable);
+      else if (columns.some(column => column.name === 'source_capture_id')) database.exec(`
+        ALTER TABLE initiatives RENAME TO initiatives_before_topic_origin;
         ${createTable}
-        INSERT INTO initiatives SELECT * FROM initiatives_before_topic_deletion ORDER BY rowid;
-        DROP TABLE initiatives_before_topic_deletion;
+        INSERT INTO initiatives (topic_id, source_topic_id, summary, created_at, spec_reference, spec_linked_at, spec_linked_at_creation, spec_approved_at)
+        SELECT i.topic_id, c.topic_id, i.summary, i.created_at, i.spec_reference, i.spec_linked_at, i.spec_linked_at_creation, i.spec_approved_at
+        FROM initiatives_before_topic_origin i LEFT JOIN captures c ON c.id = i.source_capture_id ORDER BY i.rowid;
+        DROP TABLE initiatives_before_topic_origin;
       `);
     });
   }
 
-  start(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, now: string) {
-    const source = this.database.prepare('SELECT id FROM captures WHERE id = ? AND topic_id = ?').get(captureId, topicId);
-    if (!source) return null;
-    const existing = this.database.prepare('SELECT topic_id AS id FROM initiatives WHERE source_capture_id = ?').get(captureId);
-    if (existing) return { id: String(existing.id), created: false };
-
+  start(topicId: string, title: string, summary: string, specReference: string | null, now: string) {
+    if (!this.database.prepare('SELECT id FROM topics WHERE id = ? AND archived_at IS NULL').get(topicId)) return null;
     const id = randomUUID();
     this.database.prepare('INSERT INTO topics (id, title) VALUES (?, ?)').run(id, title);
     this.database.prepare(`
-      INSERT INTO initiatives (topic_id, source_capture_id, summary, created_at, spec_reference, spec_linked_at, spec_linked_at_creation)
+      INSERT INTO initiatives (topic_id, source_topic_id, summary, created_at, spec_reference, spec_linked_at, spec_linked_at_creation)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(id, captureId, summary, now, specReference, specReference ? now : null, Number(!!specReference));
+    `).run(id, topicId, summary, now, specReference, specReference ? now : null, Number(!!specReference));
     return { id, created: true };
   }
 
@@ -102,7 +99,7 @@ export class InitiativeStore {
   }
 
   entries(topicId: string): InitiativeEvent[] {
-    const linked = this.database.prepare(`${selectInitiative} WHERE captures.topic_id = ? ORDER BY initiatives.rowid`)
+    const linked = this.database.prepare(`${selectInitiative} WHERE initiatives.source_topic_id = ? ORDER BY initiatives.rowid`)
       .all(topicId) as unknown as InitiativeRow[];
     const events = linked.map(row => this.event(row, 'initiative-linked', row.title, row.createdAt, null));
     const own = this.getRow(topicId);

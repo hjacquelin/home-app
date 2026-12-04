@@ -547,20 +547,18 @@ test('shows a completed report after polling the active Thread past a failed ref
   expect(document.querySelector('.resume-summary a[href="/reports/' + id + '/from-topic"]')?.textContent).toBe('Compare hinges');
 });
 
-test('follows the links between an Initiative and its source Capture', async () => {
+test('follows the links between an Initiative and its source Topic', async () => {
   const saved = (await capture()).json();
   const path = '/topics/' + saved.id;
-  const captureId = saved.captures[0].id;
   const started = await server.inject({
-    method: 'POST', url: '/api' + path + '/captures/' + captureId + '/initiative',
+    method: 'POST', url: '/api' + path + '/initiative',
     payload: { title: 'Repair the gate', summary: 'Replace the hinge', specReference: 'https://example.com/gate' },
   });
   const initiativePath = '/topics/' + started.json().id;
   await open(initiativePath);
   expect(document.querySelector('.timeline a[href="https://example.com/gate"]')?.textContent).toBe('Open Spec');
-  await follow(path + '#capture-' + captureId);
-  expect(document.activeElement?.id).toBe('capture-' + captureId);
-  expect(button('Start an Initiative').disabled).toBe(true);
+  await follow(path);
+  expect(button('Start an Initiative').disabled).toBe(false);
   await follow(initiativePath);
   expect(document.querySelector('h1')?.textContent).toBe('Repair the gate');
 });

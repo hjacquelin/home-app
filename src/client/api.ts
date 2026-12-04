@@ -127,8 +127,8 @@ export const completeTask = (topicId: string, taskId: string) =>
     method: 'POST',
   });
 
-export const startInitiative = (topicId: string, captureId: string, title: string, summary: string, specReference: string) =>
-  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/captures/${encodeURIComponent(captureId)}/initiative`, {
+export const startInitiative = (topicId: string, title: string, summary: string, specReference: string) =>
+  readJson<Topic>(`/api/topics/${encodeURIComponent(topicId)}/initiative`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title, summary, specReference }),

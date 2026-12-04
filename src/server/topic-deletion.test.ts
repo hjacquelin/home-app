@@ -55,7 +55,7 @@ test('detaches a surviving Initiative and removes a deleted Initiative’s link 
       } })).json();
       const sourceUrl = '/api/topics/' + source.id;
       const initiative = await app.inject({
-        method: 'POST', url: sourceUrl + '/captures/' + source.captures[0].id + '/initiative',
+        method: 'POST', url: sourceUrl + '/initiative',
         payload: { title: 'Gate project', summary: 'Choose a replacement gate' },
       });
       expect(initiative.statusCode).toBe(201);
