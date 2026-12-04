@@ -23,7 +23,7 @@ An observation the user adds to a capture, often after thinking about it again o
 An insight the user saves from thinking through a capture for later reflection or reuse.
 
 **Initiative**:
-A separate body of work, such as a software change or a real-world project, that the user explicitly chooses to start. An **Initiative** started from a **Capture** links back to it for as long as the **Capture** exists.
+A separate body of work, such as a software change or a real-world project, that the user explicitly chooses to start. An **Initiative** has its own **Topic**. When started from another **Topic**, it links back to that originating **Topic** for as long as it exists.
 _Avoid_: Project (for the app concept)
 
 **Spec**:
