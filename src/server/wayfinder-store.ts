@@ -9,6 +9,24 @@ import { topicContext } from './topic-context.ts';
 import type { LaunchIntent, WorkspaceIntent } from './paseo-adapter.ts';
 import type { TrackerCheckout, trackerMap } from './wayfinder-tracker.ts';
 
+const runColumns = `
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL REFERENCES topics(id),
+        capture_id TEXT REFERENCES captures(id),
+        intent TEXT NOT NULL,
+        host_id TEXT,
+        model TEXT,
+        confirmed INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'starting',
+        map_path TEXT,
+        map_identity TEXT,
+        map_title TEXT,
+        map_created_at TEXT,
+        tracker_root TEXT NOT NULL,
+        tracker_identity TEXT NOT NULL,
+        workspace_established INTEGER NOT NULL DEFAULT 0
+`;
+
 type MapReference = NonNullable<ReturnType<typeof trackerMap>>;
 interface Run {
   id: string;
@@ -32,22 +50,7 @@ export class WayfinderStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec(`
-      CREATE TABLE IF NOT EXISTS wayfinder_runs (
-        id TEXT PRIMARY KEY,
-        topic_id TEXT NOT NULL REFERENCES topics(id),
-        capture_id TEXT REFERENCES captures(id),
-        intent TEXT NOT NULL,
-        host_id TEXT,
-        model TEXT,
-        confirmed INTEGER NOT NULL DEFAULT 0,
-        status TEXT NOT NULL DEFAULT 'starting',
-        map_path TEXT,
-        map_identity TEXT,
-        map_title TEXT,
-        map_created_at TEXT,
-        tracker_root TEXT NOT NULL,
-        tracker_identity TEXT NOT NULL
-      ) STRICT;
+      CREATE TABLE IF NOT EXISTS wayfinder_runs (${runColumns}) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS wayfinder_one_active_capture ON wayfinder_runs(capture_id)
         WHERE status NOT IN ('completed', 'no-map');
       CREATE UNIQUE INDEX IF NOT EXISTS wayfinder_one_map_per_capture ON wayfinder_runs(capture_id, tracker_root, tracker_identity, map_path);
@@ -60,7 +63,7 @@ export class WayfinderStore {
     if (db.prepare("SELECT [notnull] AS required FROM pragma_table_info('wayfinder_runs') WHERE name = 'capture_id'").get()?.required === 1) {
       const workspace = db.prepare("SELECT 1 FROM pragma_table_info('wayfinder_runs') WHERE name = 'workspace_established'").get() ? 'workspace_established' : '0';
       db.exec(`PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;
-        CREATE TABLE wayfinder_runs_new (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES topics(id), capture_id TEXT REFERENCES captures(id), intent TEXT NOT NULL, host_id TEXT, model TEXT, confirmed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'starting', map_path TEXT, map_identity TEXT, map_title TEXT, map_created_at TEXT, tracker_root TEXT NOT NULL, tracker_identity TEXT NOT NULL, workspace_established INTEGER NOT NULL DEFAULT 0) STRICT;
+        CREATE TABLE wayfinder_runs_new (${runColumns}) STRICT;
         INSERT INTO wayfinder_runs_new SELECT id, topic_id, capture_id, intent, host_id, model, confirmed, status, map_path, map_identity, map_title, map_created_at, tracker_root, tracker_identity, ${workspace} FROM wayfinder_runs;
         DROP TABLE wayfinder_runs; ALTER TABLE wayfinder_runs_new RENAME TO wayfinder_runs;
         CREATE UNIQUE INDEX wayfinder_one_active_capture ON wayfinder_runs(capture_id) WHERE status NOT IN ('completed', 'no-map');
@@ -93,9 +96,18 @@ export class WayfinderStore {
     };
     this.db.prepare(`
       INSERT INTO wayfinder_runs (id, topic_id, capture_id, intent, tracker_root, tracker_identity, model)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-    `).run(id, topicId, capture?.id ?? null, JSON.stringify(intent), checkout.root, checkout.identity, model ?? null);
-    return this.run(id) ?? this.read("capture_id = ? AND status NOT IN ('completed', 'no-map')", capture!.id)[0];
+      SELECT ?, ?, ?, ?, ?, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM wayfinder_runs WHERE topic_id = ? AND capture_id IS NULL
+        AND status NOT IN ('completed', 'no-map') AND ? IS NULL)
+      ON CONFLICT DO NOTHING
+    `).run(id, topicId, capture?.id ?? null, JSON.stringify(intent), checkout.root, checkout.identity, model ?? null, topicId, capture?.id ?? null);
+    return this.run(id) ?? this.activeRun(topicId, capture);
+  }
+
+  private activeRun(topicId: string, capture?: Capture) {
+    return capture
+      ? this.read("capture_id = ? AND status NOT IN ('completed', 'no-map')", capture.id)[0]
+      : this.read("topic_id = ? AND capture_id IS NULL AND status NOT IN ('completed', 'no-map')", topicId)[0];
   }
 
   private read(where: string, ...args: string[]): Run[] {
@@ -179,12 +191,14 @@ export class WayfinderStore {
       SET status = 'completed', tracker_root = ?, tracker_identity = ?, map_path = ?, map_identity = ?,
         map_title = ?, map_created_at = coalesce(map_created_at, ?)
       WHERE id = ? AND ((? = 1 AND map_path IS ?) OR (? = 0 AND status NOT IN ('completed', 'no-map')))
+        AND NOT EXISTS (SELECT 1 FROM wayfinder_runs other WHERE other.id != ? AND other.topic_id = ?
+          AND other.capture_id IS ? AND other.tracker_root = ? AND other.tracker_identity = ? AND other.map_path = ?)
     `).run(checkout.root, checkout.identity, map.path, map.identity, map.heading, at,
-      run.id, Number(relink), run.map?.path ?? null, Number(relink)).changes;
+      run.id, Number(relink), run.map?.path ?? null, Number(relink), run.id, run.topicId, run.sourceCaptureId, checkout.root, checkout.identity, map.path).changes;
     if (!changed && !relink) {
       const existing = this.db.prepare(`
-        SELECT id FROM wayfinder_runs WHERE capture_id = ? AND tracker_root = ? AND tracker_identity = ? AND map_path = ?
-      `).get(run.sourceCaptureId, checkout.root, checkout.identity, map.path);
+        SELECT id FROM wayfinder_runs WHERE topic_id = ? AND capture_id IS ? AND tracker_root = ? AND tracker_identity = ? AND map_path = ?
+      `).get(run.topicId, run.sourceCaptureId, checkout.root, checkout.identity, map.path);
       if (existing && existing.id !== run.id) this.status(run.id, 'completed');
       return Boolean(existing);
     }

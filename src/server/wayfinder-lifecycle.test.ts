@@ -38,7 +38,7 @@ async function fixture(options: { tracker?: 'missing' | 'file' | 'separate'; con
   const topicUrl = '/api/topics/' + topic.id;
   const captureId = topic.captures[0].id;
   const start = (id: string = randomUUID(), url = topicUrl, source = captureId) => app.inject({
-    method: 'POST', url: url + '/captures/' + source + '/wayfinder', payload: { requestId: id },
+    method: 'POST', url: url + '/wayfinder', payload: { requestId: id },
   });
   const startTopic = (id: string, url = topicUrl) => app.inject({ method: 'POST', url: url + '/wayfinder', payload: { requestId: id } });
   const current = async () => (await app.inject(topicUrl)).json();
@@ -79,8 +79,13 @@ test('starts a Topic exploration with its Thread and reopens its map from the To
   expect((await f.startTopic(id, '/api/topics/' + other.id)).statusCode).toBe(409);
   f.write(mapPath, mapText);
   f.paseo.emit(run.agentId, { status: 'turn-ended', agentId: run.agentId, turnId: 'done', outcome: 'completed', finalMessage: JSON.stringify({ version: 1, runId: id, agentId: run.agentId, kind: 'wayfinder_map', path: mapPath }) });
-  expect((await f.doc(id)).json()).toMatchObject({ captureUrl: '/topics/' + f.topic.id });
+  expect((await f.doc(id)).json()).toMatchObject({ source: { url: '/topics/' + f.topic.id, kind: 'topic' } });
   expect((await f.current()).thread).toContainEqual(expect.objectContaining({ kind: 'wayfinder-map', sourceCaptureId: null }));
+  const secondId = randomUUID();
+  await f.startTopic(secondId);
+  const second = f.paseo.launches[1];
+  f.paseo.emit(second.agentId, { status: 'turn-ended', agentId: second.agentId, turnId: 'done', outcome: 'completed', finalMessage: JSON.stringify({ version: 1, runId: secondId, agentId: second.agentId, kind: 'wayfinder_map', path: mapPath }) });
+  expect((await f.current()).thread.filter((entry: { kind: string }) => entry.kind === 'wayfinder-map')).toHaveLength(1);
 });
 
 test.each(['missing', 'file', 'disabled'] as const)('reports an unavailable tracker for %s configuration', async configuration => {
@@ -96,23 +101,22 @@ test('rejects invalid requests and keeps simultaneous requests for one Capture o
   const invalid = await f.start('invalid');
   expect(invalid.statusCode).toBe(400);
   expect(invalid.json()).toEqual({ message: 'Wayfinder request ID is invalid.' });
-  const missing = await f.start(randomUUID(), f.topicUrl, randomUUID());
+  const missing = await f.request('POST', '/captures/' + randomUUID() + '/wayfinder');
   expect(missing.statusCode).toBe(404);
-  expect(missing.json()).toEqual({ message: 'Capture not found.' });
   const results = await Promise.all([f.start(), f.start()]);
   expect(results.map(result => result.statusCode)).toEqual([202, 202]);
   expect(f.paseo.launches).toHaveLength(1);
   expect(f.paseo.workspaces).toHaveLength(1);
   const run = f.paseo.launches[0];
   expect(run).toMatchObject({
-    model: 'pinned-model', task: 'Wayfinder exploration', taskId: f.captureId, topicId: f.topic.id,
+    model: 'pinned-model', task: 'Wayfinder exploration', taskId: f.topic.id, topicId: f.topic.id,
     purpose: 'wayfinder', workspaceId: f.paseo.workspaces[0].workspaceId,
   });
-  expect(JSON.parse(run.context).capture).toMatchObject({ id: f.captureId, text: 'Explore a decision' });
+  expect(JSON.parse(run.context).topic.thread).toContainEqual(expect.objectContaining({ text: 'Explore a decision' }));
   const another = await f.capture();
   const conflict = await f.start(run.id, '/api/topics/' + another.id, another.captures[0].id);
   expect(conflict.statusCode).toBe(409);
-  expect(conflict.json()).toEqual({ message: 'This request belongs to another Capture.' });
+  expect(conflict.json()).toEqual({ message: 'This request belongs to another exploration.' });
 });
 
 test.each(['workspace', 'session', 'observer'] as const)('retries uncertain %s setup with the reserved identity', async boundary => {
@@ -124,13 +128,13 @@ test.each(['workspace', 'session', 'observer'] as const)('retries uncertain %s s
   if (boundary === 'observer') vi.spyOn(f.paseo, 'observe').mockRejectedValueOnce(new Error('offline'));
   const id = randomUUID();
   expect((await f.start(id)).json().wayfinder).toEqual([
-    { id, sourceCaptureId: f.captureId, status: 'launch-uncertain', session: null },
+    { id, sourceCaptureId: null, status: 'launch-uncertain', session: null },
   ]);
   expect(f.paseo.launches).toHaveLength(0);
   const retried = await f.start(id);
   expect(retried.statusCode).toBe(202);
   expect(retried.json().wayfinder).toEqual([
-    { id, sourceCaptureId: f.captureId, status: 'launch-uncertain', session: expect.any(Object) },
+    { id, sourceCaptureId: null, status: 'launch-uncertain', session: expect.any(Object) },
   ]);
   expect(f.paseo.launches).toHaveLength(1);
   expect(f.paseo.workspaces.at(-1)).toMatchObject({
@@ -226,21 +230,21 @@ test('reopens the map while enforcing distinct child and Spec document requests'
   f.write(mapPath, mapText);
   await f.start();
   const run = f.paseo.launches[0];
-  const captureUrl = '/topics/' + f.topic.id + '#capture-' + f.captureId;
+  const captureUrl = '/topics/' + f.topic.id;
   expect((await f.doc(run.id)).json()).toEqual({
-    message: 'The Wayfinder map is unavailable.', captureUrl, canRelink: true,
+    message: 'The Wayfinder map is unavailable.', source: { url: captureUrl, kind: 'topic' }, canRelink: true,
   });
   expect((await f.doc(randomUUID())).json()).toEqual({ message: 'Wayfinder exploration not found.' });
   expect((await f.relink(run.id, mapPath)).statusCode).toBe(204);
   expect((await f.relink(run.id, mapPath)).json()).toEqual({ message: 'This exploration does not need a replacement map.' });
-  expect((await f.doc(run.id, '?spec=1')).json()).toEqual({ message: 'The Spec is unavailable.', captureUrl });
+  expect((await f.doc(run.id, '?spec=1')).json()).toEqual({ message: 'The Spec is unavailable.', source: { url: captureUrl, kind: 'topic' } });
   expect((await f.doc(run.id, '?child=01-child.md')).json()).toEqual({
-    message: 'The Wayfinder child ticket is unavailable.', captureUrl,
+    message: 'The Wayfinder child ticket is unavailable.', source: { url: captureUrl, kind: 'topic' },
   });
   f.write('.scratch/plan-2/spec.md', '# Spec');
   const child = f.write('.scratch/plan-2/issues/01-child.md', '# Child');
-  expect((await f.doc(run.id, '?spec=0')).json()).toEqual({ markdown: mapText, captureUrl, hasSpec: true });
-  expect((await f.doc(run.id, '?child=01-child.md')).json()).toEqual({ markdown: '# Child', captureUrl, hasSpec: false });
+  expect((await f.doc(run.id, '?spec=0')).json()).toEqual({ markdown: mapText, source: { url: captureUrl, kind: 'topic' }, hasSpec: true });
+  expect((await f.doc(run.id, '?child=01-child.md')).json()).toEqual({ markdown: '# Child', source: { url: captureUrl, kind: 'topic' }, hasSpec: false });
   expect((await f.doc(run.id, '?child=01-child.md&spec=1')).statusCode).toBe(404);
   const alias = join(dirname(child), '02-alias.md');
   linkSync(child, alias);
@@ -400,7 +404,7 @@ test('keeps reference-unavailable visible when Paseo returns to waiting', async 
 
 test('reports a missing request ID without reserving or launching a workspace', async () => {
   const f = await fixture();
-  const response = await f.request('POST', '/captures/' + f.captureId + '/wayfinder');
+  const response = await f.request('POST', '/wayfinder');
   expect(response.statusCode).toBe(400);
   expect(response.json()).toEqual({ message: 'Wayfinder request ID is invalid.' });
   expect((await f.current()).wayfinder).toBeUndefined();

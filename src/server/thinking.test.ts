@@ -182,7 +182,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     app = createApp({ databasePath });
     const reopened = (await app.inject(topicUrl)).json<Topic>();
     expect(reopened.captures).toEqual(withRelated.captures);
-    expect(reopened.thinking ?? []).toHaveLength(0);
+    expect(reopened.thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
     expect(reopened.thread).toMatchObject([
       ...withNote.thread,
       { ...plan, sourceCaptureId: null },
@@ -327,7 +327,7 @@ test('only a new completed turn from the Thinking agent can replace its question
     for (const decision of ['decline', 'decline']) {
       const declined = await decide(decision);
       expect(declined.statusCode).toBe(200);
-      expect(declined.json<Topic>().thinking ?? []).toEqual([]);
+      expect(declined.json<Topic>().thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
       expect(declined.json<Topic>().thread).toEqual(topic.thread);
     }
     expect((await decide('accept')).statusCode).toBe(409);

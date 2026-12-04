@@ -27,7 +27,7 @@ test('Wayfinder does not launch when shutdown removes its newly registered obser
     if (saved.status === 'conflict') throw new Error('Could not create the Capture');
     const { topic } = saved;
     const response = await app.inject({
-      method: 'POST', url: '/api/topics/' + topic.id + '/captures/' + topic.captures[0].id + '/wayfinder',
+      method: 'POST', url: '/api/topics/' + topic.id + '/wayfinder',
       payload: { requestId: randomUUID() },
     });
     expect(response.statusCode).toBe(202);
@@ -61,7 +61,7 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
   try {
     const topic = (await app.inject({ method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() } })).json();
     const captureId = topic.captures[0].id;
-    const launch = await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/captures/' + captureId + '/wayfinder', payload: { requestId: randomUUID() } });
+    const launch = await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/wayfinder', payload: { requestId: randomUUID() } });
     expect(launch.statusCode).toBe(202);
     expect(launch.json().thread).toHaveLength(1);
     const run = paseo.launches[0]!;
@@ -73,15 +73,15 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
     app = createApp(options);
     const topicUrl = '/api/topics/' + topic.id;
     await expect.poll(async () => (await app.inject(topicUrl)).json().thread.filter((entry: { kind: string }) => entry.kind === 'wayfinder-map')).toEqual([
-      expect.objectContaining({ sourceCaptureId: captureId, text: 'Same title', id: run.id }),
+      expect.objectContaining({ sourceCaptureId: null, text: 'Same title', id: run.id }),
     ]);
     const documentUrl = '/api/wayfinder/' + run.id + '/document';
-    const captureUrl = '/topics/' + topic.id + '#capture-' + captureId;
+    const captureUrl = '/topics/' + topic.id;
     const relink = (path: unknown, id = run.id) =>
       app.inject({ method: 'POST', url: '/api/wayfinder/' + id + '/relink', payload: { path } });
     const map = (await app.inject(documentUrl)).json();
     expect(map.markdown).toContain('[Child]');
-    expect(map.captureUrl).toBe(captureUrl);
+    expect(map.source).toEqual({ url: captureUrl, kind: 'topic' });
     expect(map.hasSpec).toBe(true);
     expect((await app.inject(documentUrl + '?child=01-child.md')).json().markdown).toBe('# Child');
     expect((await app.inject(documentUrl + '?spec=1')).json().markdown).toBe('# Exploration Spec');
@@ -103,18 +103,18 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
     write('.scratch/moved/map.md', movedMarkdown);
     const unavailable = await app.inject(documentUrl);
     expect(unavailable.statusCode).toBe(404);
-    expect(unavailable.json()).toMatchObject({ captureUrl, canRelink: true });
+    expect(unavailable.json()).toMatchObject({ source: { url: captureUrl, kind: 'topic' }, canRelink: true });
     await app.inject({ method: 'POST', url: topicUrl + '/archive' });
-    expect((await app.inject(documentUrl)).json()).toMatchObject({ captureUrl, canRelink: false });
+    expect((await app.inject(documentUrl)).json()).toMatchObject({ source: { url: captureUrl, kind: 'topic' }, canRelink: false });
     expect((await relink('.scratch/moved/map.md')).statusCode).toBe(409);
     await app.inject({ method: 'POST', url: topicUrl + '/restore' });
     write('.scratch/unlabeled/map.md', '# Same title\n\nOrdinary tracker notes');
     expect((await relink('.scratch/unlabeled/map.md')).statusCode).toBe(400);
     expect((await relink('.scratch\\moved\\map.md')).statusCode).toBe(204);
-    expect((await app.inject(documentUrl)).json()).toEqual({ markdown: movedMarkdown, captureUrl, hasSpec: true });
-    expect((await app.inject(documentUrl + '?child=01-child.md')).json()).toMatchObject({ markdown: '# Child', captureUrl });
+    expect((await app.inject(documentUrl)).json()).toEqual({ markdown: movedMarkdown, source: { url: captureUrl, kind: 'topic' }, hasSpec: true });
+    expect((await app.inject(documentUrl + '?child=01-child.md')).json()).toMatchObject({ markdown: '# Child', source: { url: captureUrl, kind: 'topic' } });
     expect((await app.inject(topicUrl)).json().thread.filter((entry: { kind: string }) => entry.kind === 'wayfinder-map')).toEqual([
-      expect.objectContaining({ sourceCaptureId: captureId, text: 'Relocated exploration', id: run.id }),
+      expect.objectContaining({ sourceCaptureId: null, text: 'Relocated exploration', id: run.id }),
     ]);
     renameSync(join(tracker, '.scratch/moved/map.md'), join(tracker, '.scratch/moved/old.md'));
     write('.scratch/moved/map.md', '# Same title\n\nLabels: wayfinder:map');
@@ -139,7 +139,7 @@ test('Wayfinder waits through unrelated or unusable results and records an expli
   try {
     const topic = (await app.inject({ method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() } })).json();
     const topicUrl = '/api/topics/' + topic.id;
-    await app.inject({ method: 'POST', url: topicUrl + '/captures/' + topic.captures[0].id + '/wayfinder', payload: { requestId: randomUUID() } });
+    await app.inject({ method: 'POST', url: topicUrl + '/wayfinder', payload: { requestId: randomUUID() } });
     const run = paseo.launches[0]!;
     const deliver = (result: object, agentId = run.agentId, outcome: 'completed' | 'canceled' = 'completed') =>
       paseo.emit(run.agentId, { status: 'turn-ended', agentId, turnId: randomUUID(), outcome,
@@ -181,7 +181,7 @@ test('Wayfinder relinks only to a readable tracker map with a heading and standa
       method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() },
     })).json();
     const launch = await app.inject({
-      method: 'POST', url: '/api/topics/' + topic.id + '/captures/' + topic.captures[0].id + '/wayfinder',
+      method: 'POST', url: '/api/topics/' + topic.id + '/wayfinder',
       payload: { requestId: randomUUID() },
     });
     expect(launch.statusCode).toBe(202);
@@ -219,7 +219,7 @@ test('Wayfinder relinks only to a readable tracker map with a heading and standa
     expect(document.statusCode).toBe(200);
     expect(document.json()).toEqual({
       markdown: largestMap,
-      captureUrl: '/topics/' + topic.id + '#capture-' + topic.captures[0].id,
+      source: { url: '/topics/' + topic.id, kind: 'topic' },
       hasSpec: false,
     });
   } finally {
@@ -235,7 +235,7 @@ test.each([true, false])('Wayfinder shares a Topic workspace only for the same c
   try {
     const topic = (await app.inject({ method: 'POST', url: '/api/captures', payload: { text: 'Explore', requestId: randomUUID() } })).json();
     const base = '/api/topics/' + topic.id;
-    await app.inject({ method: 'POST', url: base + '/captures/' + topic.captures[0].id + '/wayfinder', payload: { requestId: randomUUID() } });
+    await app.inject({ method: 'POST', url: base + '/wayfinder', payload: { requestId: randomUUID() } });
     const task = (await app.inject({ method: 'POST', url: base + '/tasks', payload: { text: 'Compare', owner: 'ai', requestId: randomUUID() } })).json().thread.at(-1);
     await app.inject({ method: 'POST', url: base + '/tasks/' + task.id + '/runs' });
     expect(paseo.launches).toHaveLength(2);

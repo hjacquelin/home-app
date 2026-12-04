@@ -168,6 +168,10 @@ export function registerWayfinder(
     return '/topics/' + run.topicId + (run.sourceCaptureId ? '#capture-' + run.sourceCaptureId : '');
   }
 
+  function source(run: StoredRun) {
+    return { url: sourceUrl(run), kind: run.sourceCaptureId ? 'capture' : 'topic' };
+  }
+
   function sameSource(run: StoredRun, topicId: string, captureId?: string) {
     return run.topicId === topicId && run.sourceCaptureId === (captureId ?? null);
   }
@@ -190,7 +194,7 @@ export function registerWayfinder(
     return reply.code(202).send(store.getTopic(topicId));
   }
 
-  for (const route of ['/api/topics/:topicId/wayfinder', '/api/topics/:topicId/captures/:captureId/wayfinder']) app.post<{ Params: { topicId: string; captureId?: string }; Body: { requestId?: unknown } }>(
+  for (const route of ['/api/topics/:topicId/wayfinder']) app.post<{ Params: { topicId: string; captureId?: string }; Body: { requestId?: unknown } }>(
     route, topicWriteGuard(store), async (request, reply) => {
       const { topicId, captureId } = request.params;
       const topic = store.getTopic(topicId);
@@ -207,19 +211,19 @@ export function registerWayfinder(
   app.get<{ Params: { id: string }; Querystring: { child?: string; spec?: string } }>('/api/wayfinder/:id/document', (request, reply) => {
     const run = runs.run(request.params.id);
     if (!run) return reply.code(404).send({ message: 'Wayfinder exploration not found.' });
-    const captureUrl = sourceUrl(run);
+    const origin = source(run);
     const map = run.map && trackerMap(run.checkout, run.map.path);
     if (!map || map.identity !== run.map?.identity) {
-      return reply.code(404).send({ message: 'The Wayfinder map is unavailable.', captureUrl, canRelink: !store.isTopicArchived(run.topicId) });
+      return reply.code(404).send({ message: 'The Wayfinder map is unavailable.', source: origin, canRelink: !store.isTopicArchived(run.topicId) });
     }
     const { child, spec } = request.query;
     const linkedSpec = child === undefined ? trackerSpec(run.checkout, map.path) : null;
     const document = spec === '1' ? linkedSpec : child === undefined ? map : trackerChild(run.checkout, map.path, child);
     if (!document) return reply.code(404).send({
       message: spec === '1' ? 'The Spec is unavailable.' : 'The Wayfinder child ticket is unavailable.',
-      captureUrl,
+      source: origin,
     });
-    return { markdown: document.markdown, captureUrl, hasSpec: Boolean(linkedSpec) };
+    return { markdown: document.markdown, source: origin, hasSpec: Boolean(linkedSpec) };
   });
 
   app.post<{ Params: { id: string }; Body: { path?: unknown } }>('/api/wayfinder/:id/relink', (request, reply) => {

@@ -230,7 +230,7 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
     } })).json();
     const url = '/api/topics/' + topic.id;
     const started = Promise.resolve(app.inject({
-      method: 'POST', url: url + '/captures/' + topic.captures[0].id + '/wayfinder',
+      method: 'POST', url: url + '/wayfinder',
       payload: { requestId: randomUUID() },
     }));
     await expect.poll(() => paseo.launches.length).toBe(1);

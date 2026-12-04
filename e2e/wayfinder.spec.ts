@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -60,3 +61,30 @@ test('launches from the whole Thread and reopens its Wayfinder map and ticket', 
   }
 });
 
+
+
+test('reopens imported Capture conversations and explorations from the Topic', async ({ page }, testInfo) => {
+  const tracker = testInfo.outputPath('legacy-tracker');
+  mkdirSync(tracker, { recursive: true });
+  const databasePath = testInfo.outputPath('legacy.sqlite');
+  const paseo = new FakePaseo();
+  const options = { databasePath, assetsPath: resolve('dist'), ai: { paseo, repository: tracker } };
+  let app = createApp(options);
+  try {
+    let url = await app.listen({ host: '127.0.0.1', port: 0 });
+    const topic = await (await page.request.post(url + '/api/captures', { data: { text: 'Legacy thought', requestId: randomUUID() } })).json();
+    await page.request.post(url + '/api/topics/' + topic.id + '/thinking', { data: { requestId: randomUUID() } });
+    await page.request.post(url + '/api/topics/' + topic.id + '/wayfinder', { data: { requestId: randomUUID() } });
+    await app.close();
+    const db = new DatabaseSync(databasePath);
+    db.prepare('UPDATE thinking_sessions SET capture_id = ? WHERE topic_id = ?').run(topic.captures[0].id, topic.id);
+    db.prepare('UPDATE wayfinder_runs SET capture_id = ? WHERE topic_id = ?').run(topic.captures[0].id, topic.id);
+    db.close();
+    app = createApp(options);
+    url = await app.listen({ host: '127.0.0.1', port: 0 });
+    await page.goto(url + '/topics/' + topic.id);
+    await expect(page.getByRole('region', { name: 'AI thinking' }).getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Link a Wayfinder map' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Source Capture' }).first()).toBeVisible();
+  } finally { await app.close(); }
+});

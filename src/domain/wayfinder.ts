@@ -19,6 +19,6 @@ export interface WayfinderMap {
 
 export interface WayfinderDocument {
   markdown: string;
-  captureUrl: string;
+  source: { url: string; kind: 'capture' | 'topic' };
   hasSpec: boolean;
 }

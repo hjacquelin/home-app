@@ -488,7 +488,7 @@ test.each([
   const fetchFromServer = fetch;
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     if (url !== '/api/wayfinder/run-42/document' + query) return fetchFromServer(url, init);
-    const response = Promise.resolve(Response.json({ markdown: '# ' + title, captureUrl: '/topics/source#capture-one' }));
+    const response = Promise.resolve(Response.json({ markdown: '# ' + title, source: { url: '/topics/source#capture-one', kind: 'capture' } }));
     requests.push(response);
     return response;
   });

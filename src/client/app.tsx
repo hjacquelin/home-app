@@ -370,6 +370,7 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
   const [launchError, setLaunchError] = useState('');
   const [draftError, setDraftError] = useState('');
   const [startingWayfinder, setStartingWayfinder] = useState(false);
+  const wayfinderRequest = useRef<string | null>(null);
   const busy = blocked || completingTask !== null || startingTask !== null || startingWayfinder;
 
   async function markTaskDone(taskId: string) {
@@ -405,7 +406,9 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
     setStartingWayfinder(true);
     setLaunchError('');
     try {
-      setTopic(await startWayfinder(id, crypto.randomUUID()));
+      wayfinderRequest.current ??= crypto.randomUUID();
+      setTopic(await startWayfinder(id, wayfinderRequest.current));
+      wayfinderRequest.current = null;
     } catch {
       setLaunchError('Home couldn’t confirm the AI run. Try again.');
     } finally {

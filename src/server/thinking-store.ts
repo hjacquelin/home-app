@@ -202,8 +202,8 @@ export class ThinkingStore {
   sessions(topicId: string): ThinkingSession[] {
     const rows = this.database.prepare(`
       SELECT id, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        result, session_confirmed AS sessionConfirmed
-      FROM thinking_sessions WHERE topic_id = ? AND decision IS NULL ORDER BY rowid DESC
+        CASE WHEN decision IS NULL THEN result ELSE NULL END AS result, session_confirmed AS sessionConfirmed
+      FROM thinking_sessions WHERE topic_id = ? ORDER BY rowid DESC
     `).all(topicId) as unknown as SessionRow[];
     return rows.map(({ hostId, agentId, sessionConfirmed, result, ...session }) => ({
       ...session,

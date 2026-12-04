@@ -38,6 +38,8 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
   await expect(thread.getByText('Compare brass hinges.')).toHaveCount(0);
   await thinking.getByRole('button', { name: 'Approve task' }).click();
   await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
+  await expect(thinking.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
+  await expect(thinking.getByRole('button', { name: 'Approve task' })).toHaveCount(0);
   await expect(thread.getByRole('link', { name: 'Source Capture' })).toHaveCount(0);
   await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
   expect(paseo.launches).toHaveLength(1);
