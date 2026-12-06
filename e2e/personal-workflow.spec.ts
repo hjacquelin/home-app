@@ -50,6 +50,7 @@ test('finds the personal workflow exploration and implementation from Home after
     await page.getByRole('button', { name: 'Add a reflection' }).click();
     await page.getByRole('textbox', { name: 'Your reflection' }).fill('A short cue would help me find this again.');
     await page.getByRole('button', { name: 'Save reflection' }).click();
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
     await expect(page.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const exploration = paseo.launches[0];
@@ -63,6 +64,7 @@ test('finds the personal workflow exploration and implementation from Home after
     await expect(page.getByRole('heading', { name: specTitle })).toBeVisible();
     await page.getByRole('link', { name: 'Source Topic' }).click();
 
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Start an Initiative' }).click();
     await page.getByRole('textbox', { name: 'Initiative name' }).fill(initiativeTitle);
     await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Build Capture and ways back to unfinished work.');

@@ -15,12 +15,15 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await page.getByRole('button', { name: 'Save takeaway' }).click();
 
   await expect(page.getByText('Capture actions', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Start an Initiative' }).click();
   await page.getByRole('textbox', { name: 'Initiative name' }).fill('Repair the gate');
   await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Replace the hinge and leave room for rain.');
   await page.getByRole('button', { name: 'Start Initiative' }).click();
   await expect(page.getByRole('heading', { name: 'Repair the gate' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
   const initiativeUrl = new URL(page.url()).pathname;
   await page.getByText('More', { exact: true }).click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
@@ -34,6 +37,7 @@ test('reopens the source and Initiative in both directions and gates drafting on
   await thread.getByRole('link', { name: 'Source Topic' }).click();
   await expect(thread).toContainText('It sticks only when the wood swells.');
   await expect(thread).toContainText('Leave room for wet weather.');
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await expect(page.getByRole('button', { name: 'Start an Initiative' })).toBeVisible();
   await page.getByRole('button', { name: 'Start an Initiative' }).click();
   await page.getByRole('textbox', { name: 'Initiative name' }).fill('Improve the latch');

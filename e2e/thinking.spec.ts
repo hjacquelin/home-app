@@ -13,10 +13,18 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
   await page.request.post('/api/topics/' + id + '/captures', { data: { text: 'The latch sticks.', requestId: randomUUID() } });
   await page.request.post('/api/topics/' + id + '/notes', { data: { kind: 'reflection', text: 'Rain makes it worse.', requestId: randomUUID() } });
   await page.goto('/topics/' + id);
-  const think = page.getByRole('button', { name: 'Think it through with AI' });
-  await expect(think).toBeVisible();
+  async function openThink() {
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
+    await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Add to Topic' })).toBeVisible();
   await expect(page.getByText('Capture actions', { exact: true })).toHaveCount(0);
-  await think.click();
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
+  for (const name of ['Think it through with AI', 'Start an Initiative', 'Explore with Wayfinder']) {
+    await expect(page.getByRole('button', { name })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await openThink();
   await expect(paseo.launches).toHaveLength(0);
   await page.getByLabel('The outside hardware is brass.').check();
   await page.getByRole('button', { name: 'Start thinking with AI' }).click();
@@ -43,7 +51,7 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
   await expect(thread.getByRole('link', { name: 'Source Capture' })).toHaveCount(0);
   await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
   expect(paseo.launches).toHaveLength(1);
-  await think.click();
+  await openThink();
   await page.getByRole('button', { name: 'Start thinking with AI' }).click();
   await expect.poll(() => paseo.launches.length).toBe(2);
   const planRun = paseo.launches[1];
@@ -66,6 +74,7 @@ test('hides Archived Topics from new context choices and explains a stale select
 
   await page.goto('/topics/' + current.id);
   async function openPicker() {
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Think it through with AI' }).click();
   }
   const contextChoice = page.getByRole('checkbox', { name: 'Use the brass hinge.' });
@@ -97,6 +106,7 @@ test('starts from an Initiative Topic without Captures and blocks Archived Topic
     data: { title: 'Repair gate', summary: 'A separate project', specReference: '' },
   })).json();
   await page.goto('/topics/' + initiative.id);
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
   await page.getByRole('button', { name: 'Think it through with AI' }).click();
   await page.getByRole('button', { name: 'Start thinking with AI' }).click();
   await expect.poll(() => paseo.launches.length).toBe(1);

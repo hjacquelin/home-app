@@ -606,15 +606,18 @@ test('adds an approved plan to the launching Thread', async () => {
 });
 
 
-test('opens Topic thinking and hides its launch while archived', async () => {
+test('opens Topic thinking from + Add and hides its launch while archived', async () => {
   const saved = (await capture()).json();
   const path = '/topics/' + saved.id;
   await open(path);
-  await click('Think it through with AI');
+  await add('Think it through with AI');
   expect(document.querySelector('h1')?.textContent).toBe('Think it through with AI');
   expect(button('Start thinking with AI')).toBeDefined();
   await click('Cancel');
-  expect(button('Think it through with AI')).toBeDefined();
+  await add('Think it through with AI');
+  expect(document.querySelector('h1')?.textContent).toBe('Think it through with AI');
+  await click('Cancel');
   await click('Archive');
+  expect(findButton('Add to Topic')).toBeUndefined();
   expect(findButton('Think it through with AI')).toBeUndefined();
 });
