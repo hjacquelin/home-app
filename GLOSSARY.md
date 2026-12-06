@@ -14,7 +14,10 @@ A container for related thoughts and work that the user can return to. A Capture
 A **Topic** set aside by the user that retains its **Thread** and can be restored.
 
 **Thread**:
-The content of a Topic, made up of its Captures, Reflections, Takeaways, plans, tasks, and results. The user sees the Thread when they open the Topic.
+The content of a **Topic**, including its **Captures**, **Reflections**, **Takeaways**, **AI thinking reports**, plans, tasks, and results. The user sees the Thread when they open the Topic.
+
+**AI thinking report**:
+The response the AI returns when the user thinks through a **Topic** with AI. The report keeps its place in the **Thread** from the start of the run and records any proposal even after the user approves it.
 
 **Reflection**:
 An observation the user adds to a capture, often after thinking about it again or seeing what happened.
