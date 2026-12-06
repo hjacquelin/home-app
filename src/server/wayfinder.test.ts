@@ -95,7 +95,7 @@ test('a Capture reopens the exact Wayfinder map and its child after delivery whi
     renameSync(issues, issues + '-saved');
     symlinkSync(outside, issues, 'junction');
     expect((await app.inject(documentUrl + '?child=01-child.md')).statusCode).toBe(404);
-    rmSync(issues);
+    rmSync(issues, { recursive: true });
     renameSync(issues + '-saved', issues);
     expect(paseo.launches).toHaveLength(1);
     renameSync(join(tracker, '.scratch/actual'), join(tracker, '.scratch/moved'));
