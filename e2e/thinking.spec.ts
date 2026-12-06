@@ -41,14 +41,32 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
   });
 
   const thread = page.getByRole('region', { name: 'Thread' });
-  await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
-  await thread.getByRole('button', { name: 'Approve task' }).click();
-  await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
+  const runs = thread.locator('li.thinking-run');
+  await expect(runs.first()).toContainText('Compare brass hinges.');
+  await expect(runs.first().getByRole('button', { name: 'Approve task' })).toBeVisible();
+  await runs.first().getByRole('button', { name: 'Approve task' }).click();
+  // The full report stays in place inside its thinking run entry, and the approval
+  // control is replaced by a link to the separate Task entry in the Thread.
+  await expect(runs.first()).toContainText('Compare brass hinges.');
+  await expect(runs.first().getByRole('button', { name: 'Approve task' })).toHaveCount(0);
+  const taskLink = runs.first().getByRole('link', { name: 'View approved task' });
+  await expect(taskLink).toBeVisible();
+  const taskEntry = thread.locator('li.task', { hasText: 'Compare brass hinges.' });
+  await expect(taskEntry).toBeVisible();
   await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
-  await expect(thread.getByRole('button', { name: 'Approve task' })).toHaveCount(0);
   await expect(thread.getByRole('link', { name: 'Source Capture' })).toHaveCount(0);
-  await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
+  await expect(taskEntry.getByRole('button', { name: 'Run with AI' })).toBeVisible();
+  // Approving alone launches no run; the AI-owned Task runs only when the user starts it.
   expect(paseo.launches).toHaveLength(1);
+
+  // The link follows to the Task entry and still works after reload.
+  await taskLink.click();
+  await expect(page).toHaveURL(/#task-/);
+  await page.reload();
+  await expect(runs.first()).toContainText('Compare brass hinges.');
+  await expect(taskLink).toBeVisible();
+  await taskLink.click();
+  await expect(taskEntry).toBeVisible();
   await openThink();
   await page.getByRole('button', { name: 'Start thinking with AI' }).click();
   await expect.poll(() => paseo.launches.length).toBe(2);
@@ -57,8 +75,26 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
     status: 'turn-ended', agentId: planRun.agentId, turnId: 'plan', outcome: 'completed',
     finalMessage: JSON.stringify({ version: 1, runId: planRun.id, kind: 'plan', text: 'Measure before replacing.' }),
   });
-  await thread.getByRole('button', { name: 'Approve plan' }).click();
-  await expect(thread.getByText('Measure before replacing.')).toBeVisible();
+  await expect(runs.nth(1)).toContainText('Measure before replacing.');
+  await runs.nth(1).getByRole('button', { name: 'Approve plan' }).click();
+  // The full plan proposal stays in place, with a link to the separate plan entry.
+  await expect(runs.nth(1)).toContainText('Measure before replacing.');
+  await expect(runs.nth(1).getByRole('button', { name: 'Approve plan' })).toHaveCount(0);
+  const planLink = runs.nth(1).getByRole('link', { name: 'View approved plan' });
+  await expect(planLink).toBeVisible();
+  await expect(planLink).toHaveAttribute('href', /^#plan-/);
+  const planEntry = thread.locator('li.plan', { hasText: 'Measure before replacing.' });
+  await expect(planEntry).toBeVisible();
+  // Approving alone launched nothing beyond the two thinking runs.
+  expect(paseo.launches).toHaveLength(2);
+
+  await planLink.click();
+  await expect(page).toHaveURL(/#plan-/);
+  await page.reload();
+  await expect(runs.nth(1)).toContainText('Measure before replacing.');
+  await expect(planLink).toBeVisible();
+  await planLink.click();
+  await expect(planEntry).toBeVisible();
 });
 
 test('hides Archived Topics from new context choices and explains a stale selection', async ({ page, paseo }) => {

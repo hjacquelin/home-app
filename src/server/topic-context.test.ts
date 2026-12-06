@@ -11,7 +11,7 @@ test('leaves AI thinking runs out of the Topic context thread and keeps task det
       { kind: 'task', id: 'task-1', text: 'Measure the hinge.', owner: 'user', status: 'open', createdAt, completedAt: null },
       { kind: 'reflection', id: 'note-1', text: 'It is darker near the window.', createdAt },
       { kind: 'thinking-run', id: 'run-1', createdAt, captureId: null, status: 'ready', session: null,
-        result: { kind: 'question', text: 'Which hinge?' }, decision: null },
+        result: { kind: 'question', text: 'Which hinge?' }, decision: null, taskId: null },
     ],
   } as unknown as Topic;
   expect(topicContext(topic).thread).toStrictEqual([

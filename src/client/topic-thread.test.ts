@@ -19,7 +19,7 @@ const baseTask: Task = {
 
 const baseRun: ThinkingRun = {
   kind: 'thinking-run', id: 'run', createdAt, captureId: 'original',
-  status: 'ready', session: null, result: null, decision: null,
+  status: 'ready', session: null, result: null, decision: null, taskId: null,
 };
 
 let container: HTMLDivElement;
@@ -152,6 +152,90 @@ test('exposes approval and decline only for actionable AI thinking results', asy
   expect(entry.querySelector('a[href="#task-other-task"]')).toBeNull();
   expect(entry.textContent).toContain('The hinge is 60 mm wide.');
   expect(entry.querySelector('button')?.textContent).toBe('Accept completion');
+});
+
+test('replaces the approval controls with a link to the accepted task', async () => {
+  await show([
+    baseTask,
+    { ...baseRun, captureId: null, taskId: 'target', decision: 'accept',
+      result: { kind: 'task', text: 'Measure the hinge.', owner: 'ai' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Measure the hinge.');
+  expect(entry.querySelector('a[href="#task-target"]')?.textContent).toBe('View approved task');
+  expect(entry.textContent).not.toContain('Proposed owner');
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('omits the approved task link when the task entry is gone', async () => {
+  await show([
+    { kind: 'reflection', id: 'gone', text: 'Not the task.', createdAt },
+    { ...baseTask, id: 'other' },
+    { ...baseRun, captureId: null, taskId: 'gone', decision: 'accept',
+      result: { kind: 'task', text: 'Measure the hinge.', owner: 'ai' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('a[href="#task-gone"]')).toBeNull();
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('keeps a declined report in place without controls or approval links', async () => {
+  await show([
+    baseTask,
+    { ...baseRun, captureId: null, taskId: 'target', decision: 'decline',
+      result: { kind: 'task', text: 'Measure the hinge.', owner: 'ai' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Measure the hinge.');
+  expect(entry.querySelector('a[href="#task-target"]')).toBeNull();
+  expect(entry.textContent).not.toContain('Proposed owner');
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('links an accepted plan proposal to its plan entry', async () => {
+  await show([
+    { kind: 'plan', id: 'run', text: 'Measure before replacing.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept',
+      result: { kind: 'plan', text: 'Measure the hinge, then choose a replacement.' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Measure the hinge, then choose a replacement.');
+  expect(entry.querySelector('a[href="#plan-run"]')?.textContent).toBe('View approved plan');
+  expect(entry.querySelector('button')).toBeNull();
+  expect(container.querySelector('li.plan')?.textContent).toContain('Measure before replacing.');
+});
+
+test('omits the plan link when no plan entry matches the run', async () => {
+  await show([
+    { kind: 'reflection', id: 'run', text: 'Not the plan.', createdAt },
+    { kind: 'plan', id: 'other-plan', text: 'An earlier plan.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept', result: { kind: 'plan', text: 'Measure the hinge.' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('a[href^="#plan-"]')).toBeNull();
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('keeps an accepted completion linked to its task without an approval link', async () => {
+  await show([
+    baseTask,
+    { kind: 'plan', id: 'run', text: 'An unrelated plan.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept', taskId: 'target',
+      result: { kind: 'completion', taskId: 'target', text: 'The hinge is 60 mm wide.' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('a[href="#task-target"]')?.textContent).toBe('Measure hinges');
+  expect(entry.querySelector('a[href^="#plan-"]')).toBeNull();
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('focuses a linked plan entry after navigation', async () => {
+  history.replaceState(null, '', '/topics/topic#plan-run');
+  await show([
+    { kind: 'plan', id: 'run', text: 'Measure before replacing.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept', result: { kind: 'plan', text: 'Measure the hinge.' } },
+  ]);
+  expect(document.activeElement).toBe(container.querySelector('#plan-run'));
 });
 
 test('labels AI-owned thinking proposals and hides status once a run is ready', async () => {

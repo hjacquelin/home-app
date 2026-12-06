@@ -235,7 +235,7 @@ export class ThinkingStore {
   runs(topicId: string): ThinkingRun[] {
     const rows = this.database.prepare(`
       SELECT id, COALESCE(created_at, '') AS createdAt, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        CASE WHEN decision IS NULL THEN result ELSE NULL END AS result, decision, session_confirmed AS sessionConfirmed
+        result, decision, task_id AS taskId, session_confirmed AS sessionConfirmed
       FROM thinking_sessions WHERE topic_id = ? ORDER BY createdAt, rowid
     `).all(topicId) as unknown as RunRow[];
     return rows.map(({ hostId, agentId, sessionConfirmed, result, ...run }) => ({

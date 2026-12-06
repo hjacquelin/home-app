@@ -28,6 +28,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 function entryAnchor(entry: ThreadEntry): string | undefined {
   switch (entry.kind) {
     case 'task': return 'task-' + entry.id;
+    case 'plan': return 'plan-' + entry.id;
     case 'original-capture':
     case 'capture': return 'capture-' + entry.id;
   }
@@ -107,6 +108,19 @@ function TaskActions({ entry, startingTask, completingTask, busy, onRunTask, onM
   );
 }
 
+function approvedTarget(entry: EntryOf<'thinking-run'>, entries: ThreadEntry[]) {
+  if (entry.decision !== 'accept' || !entry.result) return null;
+  if (entry.result.kind === 'task' && entry.taskId) {
+    return entries.some(candidate => candidate.kind === 'task' && candidate.id === entry.taskId)
+      ? { href: '#task-' + entry.taskId, label: 'View approved task' } : null;
+  }
+  if (entry.result.kind === 'plan' &&
+    entries.some(candidate => candidate.kind === 'plan' && candidate.id === entry.id)) {
+    return { href: '#plan-' + entry.id, label: 'View approved plan' };
+  }
+  return null;
+}
+
 function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
   entry: EntryOf<'thinking-run'>;
   entries: ThreadEntry[];
@@ -117,14 +131,17 @@ function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
   const task = result?.kind === 'completion'
     ? entries.find(candidate => candidate.kind === 'task' && candidate.id === result.taskId) as Task | undefined
     : null;
+  const approved = approvedTarget(entry, entries);
   return <>
     {entry.captureId && <SourceCapture id={entry.captureId} />}
     {result && <p className="wording">{result.text}</p>}
-    {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
+    {result?.kind === 'task' && entry.decision === null && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
     {task && <a href={'#task-' + task.id}>{task.text}</a>}
+    {approved && <a href={approved.href}>{approved.label}</a>}
     {entry.status !== 'ready' && <p role="status">{runStatuses[entry.status]}</p>}
     {entry.session && <SessionLinks session={entry.session} />}
-    <ProposalDecision result={result} busy={busy} onDecision={decision => onDecision(entry.id, decision)} />
+    {entry.decision === null &&
+      <ProposalDecision result={result} busy={busy} onDecision={decision => onDecision(entry.id, decision)} />}
   </>;
 }
 
@@ -173,7 +190,7 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
   const actions = { ...controls, wayfinder };
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash.startsWith('#task-') || hash.startsWith('#capture-')) {
+    if (hash.startsWith('#task-') || hash.startsWith('#capture-') || hash.startsWith('#plan-')) {
       document.getElementById(hash.slice(1))?.focus();
     }
   }, []);

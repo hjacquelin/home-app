@@ -23,6 +23,7 @@ export interface ThinkingRun {
   session: AiSession | null;
   result: ThinkingResult | null;
   decision: 'accept' | 'decline' | null;
+  taskId: string | null;
 }
 
 export interface ApprovedPlan {
