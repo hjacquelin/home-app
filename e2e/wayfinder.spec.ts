@@ -24,6 +24,7 @@ test('launches from the whole Thread and reopens its Wayfinder map and ticket', 
     const { id } = await saved.json();
     const initiative = await (await page.request.post(url + `/api/topics/${id}/initiative`, { data: { title: 'Garden work', summary: 'Plan the garden' } })).json();
     await page.goto(url + '/topics/' + initiative.id);
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await expect(page.getByRole('button', { name: 'Explore with Wayfinder' })).toBeVisible();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
     await expect(page.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
@@ -36,6 +37,7 @@ test('launches from the whole Thread and reopens its Wayfinder map and ticket', 
     await page.request.post(url + '/api/topics/' + id + '/notes', { data: { kind: 'reflection', text: 'The wall gets sun', requestId: randomUUID() } });
     await page.goto(url + '/topics/' + id);
     await expect(page.getByText('Capture actions', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await expect(page.getByRole('button', { name: 'Explore with Wayfinder' })).toHaveCount(1);
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
     await expect(page.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
