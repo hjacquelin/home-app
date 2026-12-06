@@ -26,6 +26,26 @@ type RunRow = Omit<ThinkingRun, 'session' | 'result'> & {
 
 type PendingSession = RunIntent & { hostId: string | null; confirmed: number };
 
+interface PriorReport {
+  topicId: string;
+  topicTitle: string | null;
+  owner: 'ai';
+  kind: ThinkingResult['kind'];
+  text: string;
+  proposal: 'approved' | 'declined' | 'pending';
+}
+
+function proposalState(decision: string | null): PriorReport['proposal'] {
+  if (decision === 'accept') return 'approved';
+  if (decision === 'decline') return 'declined';
+  return 'pending';
+}
+
+function priorReport(topic: Topic, row: { result: string; decision: string | null }): PriorReport {
+  const { kind, text } = JSON.parse(row.result) as ThinkingResult;
+  return { topicId: topic.id, topicTitle: topic.title, owner: 'ai', kind, text, proposal: proposalState(row.decision) };
+}
+
 export class ThinkingStore {
   private readonly database: DatabaseSync;
   private readonly ai: AiStore;
@@ -102,6 +122,19 @@ export class ThinkingStore {
     this.database.prepare('DELETE FROM thinking_sessions WHERE topic_id = ?').run(topicId);
   }
 
+  private priorReports(topics: Topic[]): PriorReport[] {
+    const reports: PriorReport[] = [];
+    for (const topic of topics) {
+      const rows = this.database.prepare(`
+        SELECT result, decision FROM thinking_sessions
+        WHERE topic_id = ? AND status = 'ready' AND result IS NOT NULL
+        ORDER BY COALESCE(created_at, ''), rowid
+      `).all(topic.id) as { result: string; decision: string | null }[];
+      reports.push(...rows.map(row => priorReport(topic, row)));
+    }
+    return reports;
+  }
+
   begin(topic: Topic, captureId: string | null, includedTopics: Topic[], id: string, config: AiOptions, startedAt: string) {
     const includedIds = JSON.stringify(includedTopics.map(topic => topic.id));
     return immediateTransaction(this.database, () => {
@@ -119,6 +152,7 @@ export class ThinkingStore {
         id, topicId: topic.id, taskId: captureId ?? id, task: 'Think it through with AI',
         context: JSON.stringify({
           sourceCaptureId: captureId, currentTopic: topicContext(topic), includedTopics: includedTopics.map(topicContext),
+          priorReports: this.priorReports([topic, ...includedTopics]),
         }),
         agentId: randomUUID(), workspaceId: workspace.workspaceId, model: config.model ?? null, purpose: 'think',
       };

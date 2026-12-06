@@ -153,6 +153,81 @@ test('starts from an Initiative Topic without Captures and blocks Archived Topic
   expect((await page.request.post('/api/topics/' + initiative.id + '/thinking', { data: { requestId: randomUUID() } })).status()).toBe(409);
 });
 
+test('later thinking runs carry completed reports as prior AI output with approval state', async ({ page, paseo }) => {
+  const save = async (text: string) => (await page.request.post('/api/captures', {
+    data: { text, requestId: randomUUID() },
+  })).json() as Promise<{ id: string }>;
+  const named = async (text: string, title: string) => {
+    const created = await save(text);
+    await page.request.patch('/api/topics/' + created.id, { data: { title } });
+    return { ...created, title };
+  };
+  const main = await named('Repair the garden gate.', 'Garden gate');
+  const selected = await named('Use the brass hinge.', 'Brass hinge');
+  const unrelated = await save('An unrelated Capture.');
+
+  async function openThink() {
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
+    await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  }
+  async function startThinking() {
+    await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+    await expect.poll(() => paseo.launches.length).toBeGreaterThanOrEqual(1);
+  }
+  const priorReports = (launchIndex: number) =>
+    JSON.parse(paseo.launches[launchIndex].context).priorReports as {
+      topicId: string; topicTitle: string | null; owner: string; kind: string; text: string; proposal: string | null;
+    }[];
+
+  // Give the selected and unselected Topics completed reports of their own.
+  await page.goto('/topics/' + selected.id);
+  await openThink();
+  await startThinking();
+  const selectedRun = paseo.launches[0];
+  paseo.emit(selectedRun.agentId, {
+    status: 'turn-ended', agentId: selectedRun.agentId, turnId: 'plan', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: selectedRun.id, kind: 'plan', text: 'Measure before replacing.' }),
+  });
+  await page.goto('/topics/' + unrelated.id);
+  await openThink();
+  await startThinking();
+  const unrelatedRun = paseo.launches[1];
+  paseo.emit(unrelatedRun.agentId, {
+    status: 'turn-ended', agentId: unrelatedRun.agentId, turnId: 'plan', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: unrelatedRun.id, kind: 'plan', text: 'Unrelated report.' }),
+  });
+
+  // The launching Topic completes a task proposal that is still pending.
+  await page.goto('/topics/' + main.id);
+  await openThink();
+  await startThinking();
+  const mainRun = paseo.launches[2];
+  paseo.emit(mainRun.agentId, {
+    status: 'turn-ended', agentId: mainRun.agentId, turnId: 'task', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: mainRun.id, kind: 'task', text: 'Compare brass hinges.', owner: 'ai' }),
+  });
+
+  // Before approval, the next launch carries the pending proposal as prior AI output.
+  await openThink();
+  await startThinking();
+  await expect.poll(() => paseo.launches.length).toBe(4);
+  expect(priorReports(3)).toEqual([
+    { topicId: main.id, topicTitle: 'Garden gate', owner: 'ai', kind: 'task', text: 'Compare brass hinges.', proposal: 'pending' },
+  ]);
+
+  await page.getByRole('button', { name: 'Approve task' }).click();
+  // After approval, the report state changes and an additional selected Topic joins.
+  await openThink();
+  await page.getByRole('checkbox', { name: 'Use the brass hinge.' }).check();
+  await startThinking();
+  await expect.poll(() => paseo.launches.length).toBe(5);
+  expect(priorReports(4)).toEqual([
+    { topicId: main.id, topicTitle: 'Garden gate', owner: 'ai', kind: 'task', text: 'Compare brass hinges.', proposal: 'approved' },
+    { topicId: selected.id, topicTitle: 'Brass hinge', owner: 'ai', kind: 'plan', text: 'Measure before replacing.', proposal: 'pending' },
+  ]);
+  expect(paseo.launches[4].context).not.toContain('Unrelated report.');
+});
+
 test('records AI thinking runs in the Thread in start order, once each after reload', async ({ page, paseo }) => {
   const { id } = await (await page.request.post('/api/captures', {
     data: { text: 'The hallway feels cramped.', requestId: randomUUID() },

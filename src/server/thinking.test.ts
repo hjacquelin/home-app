@@ -400,6 +400,104 @@ test('records each thinking run once in the Thread at its start time, including 
   }
 });
 
+test('later thinking runs receive completed reports from the launching and selected Topics with approval state', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
+  try {
+    const named = async (text: string, title: string) => {
+      const created = await save(app, text);
+      await app.inject({ method: 'PATCH', url: '/api/topics/' + created.id, payload: { title } });
+      return { ...created, title };
+    };
+    const topic = await named('The hallway feels cramped.', 'Hallway lighting');
+    const selected = await named('Use the brass hinge.', 'Brass hinge');
+    const unselected = await save(app, 'An unrelated Capture.');
+    const start = (target: Topic, includedTopicIds: string[] = []) => app.inject({
+      method: 'POST', url: thinkingUrl(target), payload: { requestId: randomUUID(), includedTopicIds },
+    });
+    const finish = (launch: typeof paseo.launches[number], turnId: string, result: object) => paseo.emit(launch.agentId, {
+      agentId: launch.agentId, status: 'turn-ended', outcome: 'completed', turnId,
+      finalMessage: JSON.stringify({ version: 1, runId: launch.id, ...result }),
+    });
+
+    // The launching Topic gains an approved plan report and a failed run with no report.
+    await start(topic);
+    finish(paseo.launches[0], 'plan-turn', { kind: 'plan', text: 'Add a lamp near the window.' });
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(topic, paseo.launches[0].id), payload: { decision: 'accept' },
+    })).statusCode).toBe(200);
+    await start(topic);
+    paseo.emit(paseo.launches[1].agentId, {
+      agentId: paseo.launches[1].agentId, status: 'turn-ended', outcome: 'failed', turnId: 'crash', finalMessage: null,
+    });
+
+    // The selected Topic gains a completed report whose proposal is still pending.
+    await start(selected);
+    finish(paseo.launches[2], 'selected-plan', { kind: 'plan', text: 'Measure before replacing.' });
+    // The unselected Topic keeps its own completed report out of the new context.
+    await start(unselected);
+    finish(paseo.launches[3], 'unselected-plan', { kind: 'plan', text: 'Unrelated report.' });
+
+    await start(topic, [selected.id]);
+    const context = JSON.parse(paseo.launches[4].context) as {
+      priorReports: { topicId: string; topicTitle: string | null; owner: string; kind: string; text: string; proposal: string | null }[];
+    };
+    expect(context.priorReports).toEqual([
+      { topicId: topic.id, topicTitle: 'Hallway lighting', owner: 'ai', kind: 'plan', text: 'Add a lamp near the window.', proposal: 'approved' },
+      { topicId: selected.id, topicTitle: 'Brass hinge', owner: 'ai', kind: 'plan', text: 'Measure before replacing.', proposal: 'pending' },
+    ]);
+    expect(paseo.launches[4].context).not.toContain('Unrelated report.');
+
+    // Approving the selected Topic's proposal changes the state carried into the next launch.
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(selected, paseo.launches[2].id), payload: { decision: 'accept' },
+    })).statusCode).toBe(200);
+    await start(topic, [selected.id]);
+    const afterApproval = JSON.parse(paseo.launches[5].context) as { priorReports: { text: string; proposal: string | null }[] };
+    expect(afterApproval.priorReports.map(report => report.proposal)).toEqual(['approved', 'approved']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('carries declined proposals and undecided completion reports into the next context', async () => {
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'The hallway feels cramped.');
+    const start = () => app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } });
+    const finish = (launchIndex: number, turnId: string, result: object) => paseo.emit(paseo.launches[launchIndex].agentId, {
+      agentId: paseo.launches[launchIndex].agentId, status: 'turn-ended', outcome: 'completed', turnId,
+      finalMessage: JSON.stringify({ version: 1, runId: paseo.launches[launchIndex].id, ...result }),
+    });
+
+    await start();
+    finish(0, 'plan', { kind: 'plan', text: 'Add a lamp near the window.' });
+    expect((await app.inject({
+      method: 'POST', url: decisionUrl(topic, paseo.launches[0].id), payload: { decision: 'decline' },
+    })).statusCode).toBe(200);
+
+    // A completion proposal that is still undecided carries a pending approval state.
+    const task = (await app.inject({
+      method: 'POST', url: '/api/topics/' + topic.id + '/tasks',
+      payload: { owner: 'user', text: 'Look at the results.', requestId: randomUUID() },
+    })).json<Topic>().thread.at(-1)!.id;
+    await start();
+    finish(1, 'completion', { kind: 'completion', taskId: task, text: 'The samples look good.' });
+
+    await start();
+    const context = JSON.parse(paseo.launches[2].context) as {
+      priorReports: { topicId: string; topicTitle: string | null; owner: string; kind: string; text: string; proposal: string }[];
+    };
+    expect(context.priorReports).toEqual([
+      { topicId: topic.id, topicTitle: null, owner: 'ai', kind: 'plan', text: 'Add a lamp near the window.', proposal: 'declined' },
+      { topicId: topic.id, topicTitle: null, owner: 'ai', kind: 'completion', text: 'The samples look good.', proposal: 'pending' },
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('rejects invalid Thinking requests without opening a session', async () => {
   const paseo = new FakePaseo();
   const app = createApp({ databasePath: ':memory:', ai: { paseo, repository: process.cwd() } });
