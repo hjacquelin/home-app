@@ -40,11 +40,11 @@ test('replays Thread saves only when the request still identifies the same entry
 
     expect(store.saveRelatedCapture(topicId, 'After the Reflection', randomUUID(), createdAt))
       .toMatchObject({ status: 'created' });
-    expect(store.getTopic(topicId)?.thread.map(({ kind, text }) => [kind, text])).toEqual([
+    expect(store.getTopic(topicId)?.thread.map(entry => [entry.kind, 'text' in entry ? entry.text : null])).toEqual([
       ['original-capture', 'Repair the gate'], ['capture', 'Related Capture'],
       ['reflection', 'Reflection'], ['capture', 'After the Reflection'], ['task', 'Follow up'],
     ]);
-    expect(store.getTopic(otherId)?.thread.map(({ text }) => text)).toEqual(['Clear the path']);
+    expect(store.getTopic(otherId)?.thread.map(entry => ('text' in entry ? entry.text : null))).toEqual(['Clear the path']);
   } finally {
     store.close();
   }

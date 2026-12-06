@@ -2,7 +2,7 @@ import { immediateTransaction } from './sqlite-transaction.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { sessionLinks } from '../domain/ai.ts';
-import type { ApprovedPlan, ThinkingResult, ThinkingSession } from '../domain/thinking.ts';
+import type { ApprovedPlan, ThinkingResult, ThinkingRun, ThinkingSession } from '../domain/thinking.ts';
 import type { Topic } from '../domain/workflow.ts';
 import type { AiOptions } from './ai-runs.ts';
 import type { AiStore } from './ai-store.ts';
@@ -11,6 +11,13 @@ import type { LaunchIntent, RunIntent } from './paseo-adapter.ts';
 import { topicContext } from './topic-context.ts';
 
 type SessionRow = Omit<ThinkingSession, 'session' | 'result'> & {
+  hostId: string | null;
+  agentId: string;
+  sessionConfirmed: number;
+  result: string | null;
+};
+
+type RunRow = Omit<ThinkingRun, 'session' | 'result'> & {
   hostId: string | null;
   agentId: string;
   sessionConfirmed: number;
@@ -41,7 +48,8 @@ export class ThinkingStore {
         result TEXT,
         decision TEXT CHECK (decision IN ('accept', 'decline')),
         decided_at TEXT,
-        task_id TEXT UNIQUE REFERENCES tasks(id)
+        task_id TEXT UNIQUE REFERENCES tasks(id),
+        created_at TEXT
       ) STRICT;
       CREATE INDEX IF NOT EXISTS thinking_by_topic ON thinking_sessions(topic_id);
       CREATE TABLE IF NOT EXISTS thinking_turns (
@@ -62,9 +70,16 @@ export class ThinkingStore {
           agent_id TEXT NOT NULL UNIQUE, model TEXT, host_id TEXT,
           session_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (session_confirmed IN (0, 1)),
           status TEXT NOT NULL, result TEXT, decision TEXT CHECK (decision IN ('accept', 'decline')),
-          decided_at TEXT, task_id TEXT UNIQUE REFERENCES tasks(id)
+          decided_at TEXT, task_id TEXT UNIQUE REFERENCES tasks(id),
+          created_at TEXT
         ) STRICT;
-        INSERT INTO thinking_sessions SELECT * FROM thinking_sessions_old ORDER BY rowid;
+        INSERT INTO thinking_sessions (
+          id, topic_id, capture_id, included_topic_ids, context, agent_id, model, host_id,
+          session_confirmed, status, result, decision, decided_at, task_id
+        ) SELECT
+          id, topic_id, capture_id, included_topic_ids, context, agent_id, model, host_id,
+          session_confirmed, status, result, decision, decided_at, task_id
+        FROM thinking_sessions_old ORDER BY rowid;
         DROP TABLE thinking_sessions_old;
         CREATE INDEX thinking_by_topic ON thinking_sessions(topic_id);
         CREATE TABLE thinking_turns (session_id TEXT NOT NULL REFERENCES thinking_sessions(id), turn_id TEXT NOT NULL,
@@ -72,6 +87,11 @@ export class ThinkingStore {
         INSERT INTO thinking_turns SELECT * FROM saved_thinking_turns;
         DROP TABLE saved_thinking_turns;
       `);
+    });
+    const createdColumn = database.prepare("SELECT name FROM pragma_table_info('thinking_sessions') WHERE name = 'created_at'").get();
+    immediateTransaction(database, () => {
+      if (!createdColumn) database.exec('ALTER TABLE thinking_sessions ADD COLUMN created_at TEXT');
+      database.exec("UPDATE thinking_sessions SET created_at = datetime('now') WHERE created_at IS NULL");
     });
   }
 
@@ -82,7 +102,7 @@ export class ThinkingStore {
     this.database.prepare('DELETE FROM thinking_sessions WHERE topic_id = ?').run(topicId);
   }
 
-  begin(topic: Topic, captureId: string | null, includedTopics: Topic[], id: string, config: AiOptions) {
+  begin(topic: Topic, captureId: string | null, includedTopics: Topic[], id: string, config: AiOptions, startedAt: string) {
     const includedIds = JSON.stringify(includedTopics.map(topic => topic.id));
     return immediateTransaction(this.database, () => {
       const previous = this.database.prepare(`
@@ -103,9 +123,9 @@ export class ThinkingStore {
         agentId: randomUUID(), workspaceId: workspace.workspaceId, model: config.model ?? null, purpose: 'think',
       };
       this.database.prepare(`
-        INSERT INTO thinking_sessions (id, topic_id, capture_id, included_topic_ids, context, agent_id, model, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'starting')
-      `).run(id, topic.id, captureId, includedIds, run.context, run.agentId, run.model);
+        INSERT INTO thinking_sessions (id, topic_id, capture_id, included_topic_ids, context, agent_id, model, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?)
+      `).run(id, topic.id, captureId, includedIds, run.context, run.agentId, run.model, startedAt);
       return { status: 'created' as const, run, workspace };
     });
   }
@@ -207,6 +227,20 @@ export class ThinkingStore {
     `).all(topicId) as unknown as SessionRow[];
     return rows.map(({ hostId, agentId, sessionConfirmed, result, ...session }) => ({
       ...session,
+      result: result ? JSON.parse(result) as ThinkingResult : null,
+      session: hostId && sessionConfirmed ? sessionLinks(hostId, agentId) : null,
+    }));
+  }
+
+  runs(topicId: string): ThinkingRun[] {
+    const rows = this.database.prepare(`
+      SELECT id, COALESCE(created_at, '') AS createdAt, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
+        CASE WHEN decision IS NULL THEN result ELSE NULL END AS result, decision, session_confirmed AS sessionConfirmed
+      FROM thinking_sessions WHERE topic_id = ? ORDER BY createdAt, rowid
+    `).all(topicId) as unknown as RunRow[];
+    return rows.map(({ hostId, agentId, sessionConfirmed, result, ...run }) => ({
+      ...run,
+      kind: 'thinking-run' as const,
       result: result ? JSON.parse(result) as ThinkingResult : null,
       session: hostId && sessionConfirmed ? sessionLinks(hostId, agentId) : null,
     }));

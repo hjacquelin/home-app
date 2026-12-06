@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ThinkingSession } from '../domain/thinking.ts';
 import type { Topic, TopicPreview } from '../domain/workflow.ts';
-import { runStatuses, SessionLinks } from './ai-reports.tsx';
 import { getLibrary, runAiTask, startThinking } from './api.ts';
 
 function ContextChoices({ choices, included, disabled, onToggle }: {
@@ -86,7 +85,7 @@ export function AiContextForm({ topicId, taskId, onStarted, onCancel }: {
   );
 }
 
-function ProposalDecision({ result, busy, onDecision }: {
+export function ProposalDecision({ result, busy, onDecision }: {
   result: ThinkingSession['result'];
   busy: boolean;
   onDecision: (decision: 'accept' | 'decline') => void;
@@ -101,30 +100,3 @@ function ProposalDecision({ result, busy, onDecision }: {
   );
 }
 
-export function ThinkingResults({ topic, busy, onDecision }: {
-  topic: Topic;
-  busy: boolean;
-  onDecision: (id: string, decision: 'accept' | 'decline') => void;
-}) {
-  if (!topic.thinking?.length) return null;
-  return (
-    <section aria-label="AI thinking">
-      <h2>AI thinking</h2>
-      {topic.thinking.map(({ id, captureId, session, result, status }) => {
-        const completion = result?.kind === 'completion';
-        const task = completion ? topic.thread.find(entry => entry.kind === 'task' && entry.id === result.taskId) : null;
-        return (
-          <section key={id} className="resume-summary">
-            {captureId && <a href={'#capture-' + captureId}>Source Capture</a>}
-            {result && <p className="wording">{result.text}</p>}
-            {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
-            {task && <a href={'#task-' + task.id}>{task.text}</a>}
-            {status !== 'ready' && <p role="status">{runStatuses[status]}</p>}
-            {session && <SessionLinks session={session} />}
-            <ProposalDecision result={result} busy={busy} onDecision={decision => onDecision(id, decision)} />
-          </section>
-        );
-      })}
-    </section>
-  );
-}

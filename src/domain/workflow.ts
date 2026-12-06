@@ -1,5 +1,5 @@
 import type { AiReport, TaskRun } from './ai.ts';
-import type { ApprovedPlan, ThinkingSession } from './thinking.ts';
+import type { ApprovedPlan, ThinkingRun, ThinkingSession } from './thinking.ts';
 
 import type { WayfinderMap, WayfinderRun } from './wayfinder.ts';
 
@@ -49,7 +49,7 @@ export interface InitiativeEvent extends Capture {
   specReference: string | null;
 }
 
-export type ThreadEntry = ThreadNote | Task | InitiativeEvent | AiReport | ApprovedPlan | WayfinderMap;
+export type ThreadEntry = ThreadNote | Task | InitiativeEvent | AiReport | ApprovedPlan | ThinkingRun | WayfinderMap;
 
 export interface Topic {
   id: string;

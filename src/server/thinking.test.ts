@@ -65,7 +65,7 @@ test('thinking can start with a focused question and only shares explicitly sele
 
     const reopened = (await app.inject(topicUrl)).json<Topic>();
     expect(reopened.thinking?.[0].result).toEqual({ kind: 'question', text: 'What would you like to change about the hallway?' });
-    expect(reopened.thread.map(entry => entry.kind)).toEqual(['original-capture']);
+    expect(reopened.thread.map(entry => entry.kind)).toEqual(['original-capture', 'thinking-run']);
     const decision = await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
     });
@@ -114,7 +114,7 @@ test('invalid Thinking results leave the Thread unchanged and cannot be accepted
       });
       const reopened = (await app.inject(url)).json<Topic>();
       expect(reopened.thinking, finalMessage).toMatchObject([{ id: runId, status: 'awaiting-reply', result: null }]);
-      expect(reopened.thread).toEqual(topic.thread);
+      expect(reopened.thread).toEqual([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: runId })]);
     }
     expect((await app.inject({
       method: 'POST', url: decisionUrl(topic, runId), payload: { decision: 'accept' },
@@ -170,7 +170,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     await app.close();
     app = createApp({ databasePath });
     const pending = (await app.inject(topicUrl)).json<Topic>();
-    expect(pending.thread).toEqual(withNote.thread);
+    expect(pending.thread).toEqual([...withNote.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id })]);
     expect(pending.thinking).toMatchObject([
       { id: run.id, captureId: null, status: 'ready', result: plan },
     ]);
@@ -185,6 +185,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     expect(reopened.thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
     expect(reopened.thread).toMatchObject([
       ...withNote.thread,
+      expect.objectContaining({ kind: 'thinking-run', id: run.id, decision: 'accept', result: null }),
       { ...plan, sourceCaptureId: null },
     ]);
     expect((await app.inject({
@@ -318,7 +319,8 @@ test('only a new completed turn from the Thinking agent can replace its question
     expect(ready.thinking).toMatchObject([{ status: 'ready', session, result: plan }]);
     result(paseo, question, 'late-turn');
     expect((await reopen()).thinking).toEqual(ready.thinking);
-    expect(ready.thread).toEqual(topic.thread);
+    expect(ready.thread.map(entry => entry.kind)).toEqual(['original-capture', 'thinking-run']);
+    expect(ready.thread).toMatchObject([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id, result: plan })]);
 
     const decide = (decision: string) => app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision },
@@ -328,11 +330,73 @@ test('only a new completed turn from the Thinking agent can replace its question
       const declined = await decide(decision);
       expect(declined.statusCode).toBe(200);
       expect(declined.json<Topic>().thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
-      expect(declined.json<Topic>().thread).toEqual(topic.thread);
+      expect(declined.json<Topic>().thread).toEqual([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id, decision: 'decline', result: null })]);
     }
     expect((await decide('accept')).statusCode).toBe(409);
   } finally {
     await app.close();
+  }
+});
+
+test('records each thinking run once in the Thread at its start time, including pending, failed, and reordered finishes', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-thinking-thread-'));
+  const databasePath = join(directory, 'home.sqlite');
+  const paseo = new FakePaseo();
+  let app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+  const thinkingRuns = (topic: Topic) => topic.thread.filter(entry => entry.kind === 'thinking-run');
+  try {
+    const topic = await save(app, 'The hallway gets dark at night.');
+    const topicUrl = '/api/topics/' + topic.id;
+    const start = async () => {
+      const response = await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: randomUUID() } });
+      expect(response.statusCode).toBe(202);
+      return response.json<Topic>();
+    };
+    const started = await start();
+    expect(started.thread.filter(entry => entry.kind === 'thinking-run')).toMatchObject([
+      { status: 'running', result: null, decision: null },
+    ]);
+
+    const noted = (await app.inject({
+      method: 'POST', url: topicUrl + '/notes',
+      payload: { kind: 'reflection', text: 'It is darker near the window.', requestId: randomUUID() },
+    })).json<Topic>();
+    expect(noted.thread.map(entry => entry.kind)).toEqual(['original-capture', 'thinking-run', 'reflection']);
+
+    await start();
+    const [runA, runB] = paseo.launches;
+    const finish = (launch: typeof runA, turnId: string, result: object) => paseo.emit(launch.agentId, {
+      agentId: launch.agentId, status: 'turn-ended', outcome: 'completed', turnId,
+      finalMessage: JSON.stringify({ version: 1, runId: launch.id, ...result }),
+    });
+    finish(runB, 'plan-turn', { kind: 'plan', text: 'Add a lamp near the window.' });
+    finish(runA, 'question-turn', { kind: 'question', text: 'What would you like to change about the hallway?' });
+
+    const failed = await start();
+    expect(failed.thread.filter(entry => entry.kind === 'thinking-run')).toHaveLength(3);
+    const runC = paseo.launches[2];
+    paseo.emit(runC.agentId, { agentId: runC.agentId, status: 'turn-ended', outcome: 'failed', turnId: 'crash', finalMessage: null });
+
+    const finished = (await app.inject(topicUrl)).json<Topic>();
+    expect(finished.thread.map(entry => entry.kind))
+      .toEqual(['original-capture', 'thinking-run', 'reflection', 'thinking-run', 'thinking-run']);
+    const runs = thinkingRuns(finished);
+    expect(runs.map(entry => entry.id)).toEqual([runA.id, runB.id, runC.id]);
+    expect(runs[0]).toMatchObject({ status: 'awaiting-reply', result: { kind: 'question', text: 'What would you like to change about the hallway?' } });
+    expect(runs[1]).toMatchObject({ status: 'ready', result: { kind: 'plan', text: 'Add a lamp near the window.' } });
+    expect(runs[2]).toMatchObject({ status: 'unfinished', result: null });
+
+    await app.close();
+    app = createApp({ databasePath });
+    const reopened = (await app.inject(topicUrl)).json<Topic>();
+    const reopenedRuns = thinkingRuns(reopened);
+    expect(reopenedRuns.map(entry => entry.id)).toEqual([runA.id, runB.id, runC.id]);
+    expect(reopenedRuns[1]).toMatchObject({ result: { kind: 'plan', text: 'Add a lamp near the window.' } });
+    expect(reopened.thread.map(entry => entry.kind))
+      .toEqual(['original-capture', 'thinking-run', 'reflection', 'thinking-run', 'thinking-run']);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true });
   }
 });
 
@@ -392,7 +456,13 @@ test('migrates existing Capture thinking sessions and retains their conversation
         status TEXT NOT NULL, result TEXT, decision TEXT CHECK (decision IN ('accept', 'decline')),
         decided_at TEXT, task_id TEXT UNIQUE REFERENCES tasks(id)
       ) STRICT;
-      INSERT INTO thinking_sessions SELECT * FROM new_sessions;
+      INSERT INTO thinking_sessions (
+        id, topic_id, capture_id, included_topic_ids, context, agent_id, model, host_id,
+        session_confirmed, status, result, decision, decided_at, task_id
+      ) SELECT
+        id, topic_id, capture_id, included_topic_ids, context, agent_id, model, host_id,
+        session_confirmed, status, result, decision, decided_at, task_id
+      FROM new_sessions;
       DROP TABLE new_sessions;
       CREATE INDEX thinking_by_topic ON thinking_sessions(topic_id);
       CREATE TABLE thinking_turns (session_id TEXT NOT NULL REFERENCES thinking_sessions(id), turn_id TEXT NOT NULL,
@@ -404,7 +474,38 @@ test('migrates existing Capture thinking sessions and retains their conversation
     app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
     const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
     expect(reopened.thinking).toMatchObject([{ id: requestId, captureId: topic.captures[0].id, result: { text: 'What next?' } }]);
+    expect(reopened.thread.map(entry => entry.kind)).toContain('thinking-run');
     expect((await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/thinking', payload: { requestId: randomUUID() } })).statusCode).toBe(202);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true });
+  }
+});
+
+test('omits Paseo session links for unconfirmed or hostless thinking runs', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-thinking-session-'));
+  const databasePath = join(directory, 'home.sqlite');
+  const paseo = new FakePaseo();
+  const app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'The hallway feels cramped.');
+    const requestId = randomUUID();
+    await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId } });
+    result(paseo, { kind: 'question', text: 'What next?' });
+    const threadRun = async () => {
+      const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+      return reopened.thread.find(entry => entry.kind === 'thinking-run') as { session: unknown } | undefined;
+    };
+    expect((await threadRun())?.session).not.toBeNull();
+    const db = new DatabaseSync(databasePath);
+    try {
+      db.prepare('UPDATE thinking_sessions SET session_confirmed = 0 WHERE id = ?').run(requestId);
+      expect((await threadRun())?.session).toBeNull();
+      db.prepare('UPDATE thinking_sessions SET host_id = NULL, session_confirmed = 1 WHERE id = ?').run(requestId);
+      expect((await threadRun())?.session).toBeNull();
+    } finally {
+      db.close();
+    }
   } finally {
     await app.close();
     rmSync(directory, { recursive: true });

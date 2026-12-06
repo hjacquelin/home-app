@@ -40,14 +40,12 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
     finalMessage: JSON.stringify({ version: 1, runId, kind: 'task', text: 'Compare brass hinges.', owner: 'ai' }),
   });
 
-  const thinking = page.getByRole('region', { name: 'AI thinking' });
   const thread = page.getByRole('region', { name: 'Thread' });
-  await expect(thinking.getByText('Compare brass hinges.')).toBeVisible();
-  await expect(thread.getByText('Compare brass hinges.')).toHaveCount(0);
-  await thinking.getByRole('button', { name: 'Approve task' }).click();
   await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
-  await expect(thinking.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
-  await expect(thinking.getByRole('button', { name: 'Approve task' })).toHaveCount(0);
+  await thread.getByRole('button', { name: 'Approve task' }).click();
+  await expect(thread.getByText('Compare brass hinges.')).toBeVisible();
+  await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
+  await expect(thread.getByRole('button', { name: 'Approve task' })).toHaveCount(0);
   await expect(thread.getByRole('link', { name: 'Source Capture' })).toHaveCount(0);
   await expect(thread.getByRole('button', { name: 'Run with AI' })).toBeVisible();
   expect(paseo.launches).toHaveLength(1);
@@ -59,7 +57,7 @@ test('starts thinking from a Topic and approves a proposed AI task without runni
     status: 'turn-ended', agentId: planRun.agentId, turnId: 'plan', outcome: 'completed',
     finalMessage: JSON.stringify({ version: 1, runId: planRun.id, kind: 'plan', text: 'Measure before replacing.' }),
   });
-  await thinking.getByRole('button', { name: 'Approve plan' }).click();
+  await thread.getByRole('button', { name: 'Approve plan' }).click();
   await expect(thread.getByText('Measure before replacing.')).toBeVisible();
 });
 
@@ -112,9 +110,69 @@ test('starts from an Initiative Topic without Captures and blocks Archived Topic
   await expect.poll(() => paseo.launches.length).toBe(1);
   expect(JSON.parse(paseo.launches[0].context).sourceCaptureId).toBeNull();
   await page.reload();
-  await expect(page.getByRole('region', { name: 'AI thinking' }).getByRole('link', { name: 'Open in Paseo' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Thread' }).getByRole('link', { name: 'Open in Paseo' })).toBeVisible();
   await page.request.post('/api/topics/' + initiative.id + '/archive');
   await page.reload();
   await expect(page.getByRole('button', { name: 'Think it through with AI' })).toHaveCount(0);
   expect((await page.request.post('/api/topics/' + initiative.id + '/thinking', { data: { requestId: randomUUID() } })).status()).toBe(409);
+});
+
+test('records AI thinking runs in the Thread in start order, once each after reload', async ({ page, paseo }) => {
+  const { id } = await (await page.request.post('/api/captures', {
+    data: { text: 'The hallway feels cramped.', requestId: randomUUID() },
+  })).json();
+  await page.goto('/topics/' + id);
+  const thread = page.getByRole('region', { name: 'Thread' });
+  const runs = thread.locator('li.thinking-run');
+  async function openThink() {
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
+    await page.getByRole('button', { name: 'Think it through with AI' }).click();
+  }
+
+  await openThink();
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect.poll(() => paseo.launches.length).toBe(1);
+  const runA = paseo.launches[0];
+  await expect(runs).toHaveCount(1);
+  await expect(runs.first()).toContainText('AI thinking');
+  await expect(runs.first().getByRole('status')).toHaveText('Working in Paseo');
+
+  await page.getByRole('button', { name: 'Add to Topic' }).click();
+  await page.getByRole('button', { name: 'Add a reflection' }).click();
+  await page.getByRole('textbox', { name: 'Your reflection' }).fill('It is darker near the window.');
+  await page.getByRole('button', { name: 'Save reflection' }).click();
+  await expect(thread.getByText('It is darker near the window.')).toBeVisible();
+
+  await openThink();
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect.poll(() => paseo.launches.length).toBe(2);
+  const runB = paseo.launches[1];
+  paseo.emit(runB.agentId, {
+    status: 'turn-ended', agentId: runB.agentId, turnId: 'plan', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: runB.id, kind: 'plan', text: 'Add a lamp near the window.' }),
+  });
+  paseo.emit(runA.agentId, {
+    status: 'turn-ended', agentId: runA.agentId, turnId: 'question', outcome: 'completed',
+    finalMessage: JSON.stringify({ version: 1, runId: runA.id, kind: 'question', text: 'What would you like to change about the hallway?' }),
+  });
+  await expect(runs).toHaveCount(2);
+  await expect(runs.nth(0)).toContainText('What would you like to change about the hallway?');
+  await expect(runs.nth(1)).toContainText('Add a lamp near the window.');
+
+  await openThink();
+  await page.getByRole('button', { name: 'Start thinking with AI' }).click();
+  await expect.poll(() => paseo.launches.length).toBe(3);
+  const runC = paseo.launches[2];
+  paseo.emit(runC.agentId, {
+    status: 'turn-ended', agentId: runC.agentId, turnId: 'crash', outcome: 'failed', finalMessage: null,
+  });
+  await expect(runs).toHaveCount(3);
+  await expect(runs.nth(2).getByRole('status')).toHaveText('AI run unfinished');
+
+  await page.reload();
+  await expect(runs).toHaveCount(3);
+  await expect(runs.nth(0)).toContainText('What would you like to change about the hallway?');
+  await expect(runs.nth(1)).toContainText('Add a lamp near the window.');
+  await expect(runs.nth(2).getByRole('status')).toHaveText('AI run unfinished');
+  await expect(thread.getByText('It is darker near the window.')).toBeVisible();
 });

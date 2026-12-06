@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { reportPath, runStatuses, SessionLinks } from './ai-reports.tsx';
-import type { ThreadEntry } from '../domain/workflow.ts';
+import type { Task, ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
+import { ProposalDecision } from './thinking-controls.tsx';
 
 import { WayfinderSession, wayfinderPath } from './wayfinder.tsx';
 import type { WayfinderRun } from '../domain/wayfinder.ts';
@@ -19,6 +20,7 @@ const labels: Record<ThreadEntry['kind'], string> = {
   'initiative-linked': 'Initiative started',
   'spec-linked': 'Spec linked',
   'wayfinder-map': 'Wayfinder map',
+  'thinking-run': 'AI thinking',
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -37,6 +39,7 @@ interface ThreadActions {
   startingTask: string | null;
   onRunTask: (taskId: string) => void;
   onMarkTaskDone: (taskId: string) => void;
+  onDecision: (id: string, decision: 'accept' | 'decline') => void;
   wayfinder: WayfinderRun[];
 }
 
@@ -104,12 +107,34 @@ function TaskActions({ entry, startingTask, completingTask, busy, onRunTask, onM
   );
 }
 
+function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
+  entry: EntryOf<'thinking-run'>;
+  entries: ThreadEntry[];
+  busy: boolean;
+  onDecision: (id: string, decision: 'accept' | 'decline') => void;
+}) {
+  const result = entry.result;
+  const task = result?.kind === 'completion'
+    ? entries.find(candidate => candidate.kind === 'task' && candidate.id === result.taskId) as Task | undefined
+    : null;
+  return <>
+    {entry.captureId && <SourceCapture id={entry.captureId} />}
+    {result && <p className="wording">{result.text}</p>}
+    {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
+    {task && <a href={'#task-' + task.id}>{task.text}</a>}
+    {entry.status !== 'ready' && <p role="status">{runStatuses[entry.status]}</p>}
+    {entry.session && <SessionLinks session={entry.session} />}
+    <ProposalDecision result={result} busy={busy} onDecision={decision => onDecision(entry.id, decision)} />
+  </>;
+}
+
 function EntryContent({ entry }: { entry: ThreadEntry }) {
   switch (entry.kind) {
     case 'report':
       return <ReportEntry entry={entry} />;
     case 'initiative-linked':
     case 'wayfinder-map':
+    case 'thinking-run':
       return null;
     case 'original-capture':
     case 'capture':
@@ -135,6 +160,8 @@ function EntryLinks({ entry, navigate }: { entry: ThreadEntry; navigate: Navigat
     case 'plan':
     case 'task':
       return entry.sourceCaptureId && <SourceCapture id={entry.sourceCaptureId} />;
+    case 'thinking-run':
+      return null;
     case 'initiative-started':
     case 'initiative-linked':
     case 'spec-linked':
@@ -182,6 +209,9 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
                 {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
                 <EntryLinks entry={entry} navigate={navigate} />
                 {entry.kind === 'task' && <TaskActions entry={entry} {...actions} />}
+                {entry.kind === 'thinking-run' && (
+                  <ThinkingRunEntry entry={entry} entries={entries} busy={actions.busy} onDecision={actions.onDecision} />
+                )}
               </li>
             );
           })}

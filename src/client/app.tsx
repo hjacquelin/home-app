@@ -10,7 +10,7 @@ import { HomeFocus } from './home-focus.tsx';
 import { InitiativeForm, InitiativeSpecAction } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
-import { AiContextForm, ThinkingResults } from './thinking-controls.tsx';
+import { AiContextForm } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
 import { WayfinderSession, WayfinderScreen } from './wayfinder.tsx';
@@ -494,8 +494,6 @@ function TopicScreen({ id, savedTopic, navigate }: {
       onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}
       onThink={() => setEditing('thinking')} onStartInitiative={() => setEditing('start-initiative')} onExplore={explore}>
       {topic && <>
-        <ThinkingResults topic={topic} busy={readOnly} onDecision={decide} />
-
         <TopicWayfinderSessions topic={topic} />
         <TopicThread
           entries={topic.thread}
@@ -507,6 +505,7 @@ function TopicScreen({ id, savedTopic, navigate }: {
           busy={readOnly}
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
+          onDecision={decide}
         />
         <TopicDraftActions topic={topic} disabled={readOnly} approving={approvingSpec} onApproving={setApprovingSpec}
           onDraft={startDraft} onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />

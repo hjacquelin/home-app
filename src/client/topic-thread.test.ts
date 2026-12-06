@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AiReport, TaskRun } from '../domain/ai.ts';
+import type { ThinkingRun } from '../domain/thinking.ts';
 import type { Task } from '../domain/workflow.ts';
 import { TopicThread } from './topic-thread.tsx';
 
@@ -16,10 +17,16 @@ const baseTask: Task = {
   status: 'open', createdAt, completedAt: null, sourceCaptureId: 'original',
 };
 
+const baseRun: ThinkingRun = {
+  kind: 'thinking-run', id: 'run', createdAt, captureId: 'original',
+  status: 'ready', session: null, result: null, decision: null,
+};
+
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const runTask = vi.fn();
 const markTaskDone = vi.fn();
+const decide = vi.fn();
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -28,6 +35,7 @@ beforeEach(() => {
   root = createRoot(container);
   runTask.mockClear();
   markTaskDone.mockClear();
+  decide.mockClear();
 });
 
 afterEach(async () => {
@@ -39,7 +47,7 @@ afterEach(async () => {
 async function show(entries: Props['entries'], overrides: Partial<Props> = {}) {
   await act(() => root.render(createElement(TopicThread, {
     entries, previousVisit: null, busy: false, completingTask: null, startingTask: null,
-    navigate: vi.fn(), onRunTask: runTask, onMarkTaskDone: markTaskDone,
+    navigate: vi.fn(), onRunTask: runTask, onMarkTaskDone: markTaskDone, onDecision: decide,
     ...overrides,
   })));
 }
@@ -98,6 +106,76 @@ test('keeps task actions disabled while the Thread is busy', async () => {
   expect(container.querySelectorAll('#task-target button:disabled')).toHaveLength(2);
   expect(runTask).not.toHaveBeenCalled();
   expect(markTaskDone).not.toHaveBeenCalled();
+});
+
+test('shows the pending state and Paseo links of a running AI thinking run', async () => {
+  const running: ThinkingRun = {
+    ...baseRun, status: 'awaiting-permission',
+    session: { nativeUrl: 'paseo://agent/one', browserUrl: 'https://paseo.example/agent/one' },
+  };
+  await show([running]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('AI thinking');
+  expect(entry.querySelector('[role=status]')?.textContent).toBe('Awaiting permission in Paseo');
+  expect(Array.from(entry.querySelectorAll('a'), link => link.getAttribute('href'))).toEqual([
+    '#capture-original', 'paseo://agent/one', 'https://paseo.example/agent/one',
+  ]);
+  expect(entry.querySelector('button')).toBeNull();
+});
+
+test('exposes approval and decline only for actionable AI thinking results', async () => {
+  await show([{ ...baseRun, result: { kind: 'question', text: 'Which hinge?' } }]);
+  let entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Which hinge?');
+  expect(entry.querySelectorAll('button')).toHaveLength(0);
+
+  await show([{ ...baseRun, captureId: null, result: { kind: 'task', text: 'Measure the hinge.', owner: 'user' } }], { busy: true });
+  entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Proposed owner · You');
+  expect(entry.querySelectorAll('button:disabled')).toHaveLength(2);
+
+  await show([{ ...baseRun, captureId: null, result: { kind: 'task', text: 'Measure the hinge.', owner: 'user' } }]);
+  entry = container.querySelector('li.thinking-run')!;
+  const [approve, decline] = entry.querySelectorAll('button');
+  expect(approve.textContent?.trim()).toBe('Approve task');
+  approve.click();
+  decline.click();
+  expect(decide.mock.calls).toEqual([['run', 'accept'], ['run', 'decline']]);
+
+  await show([
+    { ...baseTask, id: 'other-task', text: 'Paint the gate.' },
+    { ...baseTask, id: 'hinge-task', text: 'Measure the old hinge.' },
+    { ...baseRun, captureId: null, result: { kind: 'completion', taskId: 'hinge-task', text: 'The hinge is 60 mm wide.' } },
+  ]);
+  entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('a[href="#task-hinge-task"]')?.textContent).toBe('Measure the old hinge.');
+  expect(entry.querySelector('a[href="#task-other-task"]')).toBeNull();
+  expect(entry.textContent).toContain('The hinge is 60 mm wide.');
+  expect(entry.querySelector('button')?.textContent).toBe('Accept completion');
+});
+
+test('labels AI-owned thinking proposals and hides status once a run is ready', async () => {
+  await show([{ ...baseRun, captureId: null, result: { kind: 'task', text: 'Measure the hinge.', owner: 'ai' } }]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.textContent).toContain('Proposed owner · AI');
+  expect(entry.querySelector('[role=status]')).toBeNull();
+});
+
+test('links a completed thinking run to its task entry, not an earlier entry with the same id', async () => {
+  await show([
+    { kind: 'reflection', id: 'hinge-task', text: 'Not the task.', createdAt },
+    { ...baseTask, id: 'hinge-task', text: 'Measure the old hinge.' },
+    { ...baseRun, captureId: null, result: { kind: 'completion', taskId: 'hinge-task', text: 'The hinge is 60 mm wide.' } },
+  ]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('a[href="#task-hinge-task"]')?.textContent).toBe('Measure the old hinge.');
+});
+
+test('shows an unfinished AI thinking run status inside its Thread entry', async () => {
+  await show([{ ...baseRun, status: 'unfinished', captureId: null }]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('[role=status]')?.textContent).toBe('AI run unfinished');
+  expect(entry.querySelector('button')).toBeNull();
 });
 
 test('shows only unreviewed reports in Resume summary and keeps ticket links in the Thread', async () => {

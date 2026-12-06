@@ -274,7 +274,7 @@ export class WorkflowStore {
       const sourceCaptureId = sources.get(task.id);
       if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }
-    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.wayfinder.thread(id)]
+    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.thinking.runs(id), ...this.wayfinder.thread(id)]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')

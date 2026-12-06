@@ -133,7 +133,7 @@ export function registerThinking(
     const included = resolveIncludedTopics([...new Set(includedTopicIds)].filter(id => id !== topicId).sort(), id => store.getTopic(id));
     if (included.status) return reply.code(included.status).send({ message: included.message });
     if (!config || !provisionWorkspace) return reply.code(503).send({ message: 'Paseo is not configured.' });
-    const intent = thinking.begin(topic, null, included.topics, requestId, config);
+    const intent = thinking.begin(topic, null, included.topics, requestId, config, now().toISOString());
     if (intent.status === 'conflict') return reply.code(409).send({ message: 'This request started a different session.' });
     if (intent.status !== 'created') return reply.code(202).send(topic);
 

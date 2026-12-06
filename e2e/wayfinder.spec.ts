@@ -85,7 +85,7 @@ test('reopens imported Capture conversations and explorations from the Topic', a
     app = createApp(options);
     url = await app.listen({ host: '127.0.0.1', port: 0 });
     await page.goto(url + '/topics/' + topic.id);
-    await expect(page.getByRole('region', { name: 'AI thinking' }).getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Thread' }).locator('li.thinking-run').getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Link a Wayfinder map' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Source Capture' }).first()).toBeVisible();
   } finally { await app.close(); }

@@ -598,10 +598,11 @@ test('adds an approved plan to the launching Thread', async () => {
     finalMessage: JSON.stringify({ version: 1, runId: run.id, kind: 'plan', text: 'Measure the hinge first.' }),
   });
   await open(path);
-  expect(thread()).not.toContain('Measure the hinge first.');
+  expect(document.querySelector('.timeline .plan')).toBeNull();
+  expect(thread()).toContain('Measure the hinge first.');
   await click('Approve plan');
   expect(document.querySelector('.notice')?.textContent).toBe('Plan saved.');
-  expect(thread()).toContain('Measure the hinge first.');
+  expect(document.querySelector('.timeline .plan')?.textContent).toContain('Measure the hinge first.');
   expect(document.querySelector('.timeline .plan a')).toBeNull();
 });
 

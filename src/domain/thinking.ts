@@ -14,6 +14,17 @@ export interface ThinkingSession {
   result: ThinkingResult | null;
 }
 
+export interface ThinkingRun {
+  id: string;
+  kind: 'thinking-run';
+  createdAt: string;
+  captureId: string | null;
+  status: ThinkingSession['status'];
+  session: AiSession | null;
+  result: ThinkingResult | null;
+  decision: 'accept' | 'decline' | null;
+}
+
 export interface ApprovedPlan {
   id: string;
   kind: 'plan';
