@@ -30,7 +30,7 @@ export class ThinkingStore {
       CREATE TABLE IF NOT EXISTS thinking_sessions (
         id TEXT PRIMARY KEY,
         topic_id TEXT NOT NULL REFERENCES ai_workspaces(topic_id),
-        capture_id TEXT NOT NULL REFERENCES captures(id),
+        capture_id TEXT REFERENCES captures(id),
         included_topic_ids TEXT NOT NULL,
         context TEXT NOT NULL,
         agent_id TEXT NOT NULL UNIQUE,
@@ -50,6 +50,29 @@ export class ThinkingStore {
         PRIMARY KEY (session_id, turn_id)
       ) STRICT;
     `);
+    const captureColumn = database.prepare("SELECT [notnull] FROM pragma_table_info('thinking_sessions') WHERE name = 'capture_id'").get();
+    if (captureColumn?.notnull) immediateTransaction(database, () => {
+      database.exec(`
+        CREATE TEMP TABLE saved_thinking_turns AS SELECT * FROM thinking_turns;
+        DROP TABLE thinking_turns;
+        ALTER TABLE thinking_sessions RENAME TO thinking_sessions_old;
+        CREATE TABLE thinking_sessions (
+          id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES ai_workspaces(topic_id),
+          capture_id TEXT REFERENCES captures(id), included_topic_ids TEXT NOT NULL, context TEXT NOT NULL,
+          agent_id TEXT NOT NULL UNIQUE, model TEXT, host_id TEXT,
+          session_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (session_confirmed IN (0, 1)),
+          status TEXT NOT NULL, result TEXT, decision TEXT CHECK (decision IN ('accept', 'decline')),
+          decided_at TEXT, task_id TEXT UNIQUE REFERENCES tasks(id)
+        ) STRICT;
+        INSERT INTO thinking_sessions SELECT * FROM thinking_sessions_old ORDER BY rowid;
+        DROP TABLE thinking_sessions_old;
+        CREATE INDEX thinking_by_topic ON thinking_sessions(topic_id);
+        CREATE TABLE thinking_turns (session_id TEXT NOT NULL REFERENCES thinking_sessions(id), turn_id TEXT NOT NULL,
+          PRIMARY KEY (session_id, turn_id)) STRICT;
+        INSERT INTO thinking_turns SELECT * FROM saved_thinking_turns;
+        DROP TABLE saved_thinking_turns;
+      `);
+    });
   }
 
   deleteTopicSessions(topicId: string): void {
@@ -59,7 +82,7 @@ export class ThinkingStore {
     this.database.prepare('DELETE FROM thinking_sessions WHERE topic_id = ?').run(topicId);
   }
 
-  begin(topic: Topic, captureId: string, includedTopics: Topic[], id: string, config: AiOptions) {
+  begin(topic: Topic, captureId: string | null, includedTopics: Topic[], id: string, config: AiOptions) {
     const includedIds = JSON.stringify(includedTopics.map(topic => topic.id));
     return immediateTransaction(this.database, () => {
       const previous = this.database.prepare(`
@@ -73,7 +96,7 @@ export class ThinkingStore {
 
       const workspace = this.ai.reserveWorkspace(topic, config);
       const run: RunIntent = {
-        id, topicId: topic.id, taskId: captureId, task: 'Think it through with AI',
+        id, topicId: topic.id, taskId: captureId ?? id, task: 'Think it through with AI',
         context: JSON.stringify({
           sourceCaptureId: captureId, currentTopic: topicContext(topic), includedTopics: includedTopics.map(topicContext),
         }),
@@ -89,7 +112,7 @@ export class ThinkingStore {
 
   pending(): PendingSession[] {
     const rows = this.database.prepare(`
-      SELECT s.id, s.topic_id AS topicId, s.capture_id AS taskId, s.context, s.agent_id AS agentId,
+      SELECT s.id, s.topic_id AS topicId, COALESCE(s.capture_id, s.id) AS taskId, s.context, s.agent_id AS agentId,
         s.model, s.host_id AS hostId, s.session_confirmed AS confirmed, w.workspace_id AS workspaceId
       FROM thinking_sessions s JOIN ai_workspaces w ON w.topic_id = s.topic_id
       WHERE s.status <> 'ready' AND (s.status <> 'unfinished' OR s.host_id IS NOT NULL)
@@ -179,8 +202,8 @@ export class ThinkingStore {
   sessions(topicId: string): ThinkingSession[] {
     const rows = this.database.prepare(`
       SELECT id, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        result, session_confirmed AS sessionConfirmed
-      FROM thinking_sessions WHERE topic_id = ? AND decision IS NULL ORDER BY rowid DESC
+        CASE WHEN decision IS NULL THEN result ELSE NULL END AS result, session_confirmed AS sessionConfirmed
+      FROM thinking_sessions WHERE topic_id = ? ORDER BY rowid DESC
     `).all(topicId) as unknown as SessionRow[];
     return rows.map(({ hostId, agentId, sessionConfirmed, result, ...session }) => ({
       ...session,
@@ -199,7 +222,7 @@ export class ThinkingStore {
 
   taskSources(topicId: string): Map<string, string> {
     const rows = this.database.prepare(`
-      SELECT task_id AS taskId, capture_id AS captureId FROM thinking_sessions WHERE topic_id = ? AND task_id IS NOT NULL
+      SELECT task_id AS taskId, capture_id AS captureId FROM thinking_sessions WHERE topic_id = ? AND task_id IS NOT NULL AND capture_id IS NOT NULL
     `).all(topicId) as { taskId: string; captureId: string }[];
     return new Map(rows.map(({ taskId, captureId }) => [taskId, captureId]));
   }

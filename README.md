@@ -47,7 +47,7 @@ On the paired Pixel, open both **Open in Paseo** and **Open Paseo in browser** a
 
 ## Wayfinder exploration
 
-Choose **Explore with Wayfinder** on a Capture and continue the interview in Paseo. Home saves a named map link in the Thread when Wayfinder returns its reference. Open the map there to read it and follow its child tickets. When the exploration folder contains a spec.md, choose **Open Spec** from the map. If the reference is unavailable, use **Link a Wayfinder map** and enter its exact tracker-relative path.
+Choose **Explore with Wayfinder** on a Topic and continue the interview in Paseo. Home saves a named map link in the Thread when Wayfinder returns its reference. Open the map there to read it and follow its child tickets. When the exploration folder contains a spec.md, choose **Open Spec** from the map. If the reference is unavailable, use **Link a Wayfinder map** and enter its exact tracker-relative path.
 
 Wayfinder uses the checkout configured by `HOME_WAYFINDER_TRACKER_PATH`, or the same repo as `HOME_REPO_PATH` by default. Use the persistent checkout where the tracker Markdown lives.
 

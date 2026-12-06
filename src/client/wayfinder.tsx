@@ -19,7 +19,7 @@ export function WayfinderSession({ run }: { run: WayfinderRun }) {
   );
 }
 
-type DocumentResult = WayfinderDocument | { message: string; captureUrl?: string; canRelink?: boolean };
+type DocumentResult = WayfinderDocument | { message: string; source?: { url: string; kind: 'capture' | 'topic' }; canRelink?: boolean };
 
 function trackerLink(href: string, mapUrl: string, page: 'map' | 'child' | 'spec'): string | null {
   if (href.startsWith('#')) return href;
@@ -30,6 +30,11 @@ function trackerLink(href: string, mapUrl: string, page: 'map' | 'child' | 'spec
   if (!childNamePattern.test(ticket)) return null;
   if (ticket === path && page !== 'child') return null;
   return mapUrl + '/child/' + encodeURIComponent(ticket);
+}
+
+function SourceLink({ source }: { source?: { url: string; kind: 'capture' | 'topic' } }) {
+  if (!source) return null;
+  return <a href={source.url}>{source.kind === 'capture' ? 'Source Capture' : 'Source Topic'}</a>;
 }
 
 export function WayfinderScreen({ id, child, spec }: { id: string; child?: string; spec: boolean }) {
@@ -76,7 +81,7 @@ export function WayfinderScreen({ id, child, spec }: { id: string; child?: strin
   if (!document) return <p role="status">Loading Wayfinder…</p>;
   return (
     <>
-      {document.captureUrl && <a href={document.captureUrl}>Source Capture</a>}
+      <SourceLink source={document.source} />
       {(child || spec) && <p><a href={mapUrl}>Wayfinder map</a></p>}
       {!child && !spec && 'markdown' in document && document.hasSpec && (
         <p><a href={mapUrl + '/spec'}>Open Spec</a></p>

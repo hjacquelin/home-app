@@ -12,7 +12,7 @@ test('a reopened map links the source Capture, Spec and numbered child in the sa
   const root = createRoot(container);
   const captureUrl = '/topics/topic#capture-source';
   const fetchDocument = vi.fn(async () => Response.json({
-    captureUrl, hasSpec: true,
+    source: { url: captureUrl, kind: 'capture' }, hasSpec: true,
     markdown: '# Map\n\n[Child](./issues/01-enfant.md) [Spec](spec.md) [Anchor](#heading) [Other](https://example.com)',
   }));
   vi.stubGlobal('fetch', fetchDocument);
@@ -25,6 +25,21 @@ test('a reopened map links the source Capture, Spec and numbered child in the sa
       ['Child', '/wayfinder/run/child/01-enfant.md'], ['Spec', '/wayfinder/run/spec'], ['Anchor', '#heading'],
     ]);
     expect(container.textContent).toContain('Other');
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a Topic exploration links back to its Topic', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ source: { url: '/topics/topic', kind: 'topic' }, hasSpec: false, markdown: '# Map' })));
+  try {
+    await act(async () => root.render(createElement(WayfinderScreen, { id: 'run', spec: false })));
+    expect(container.querySelector('a')?.textContent).toBe('Source Topic');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/topics/topic');
   } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -99,7 +114,7 @@ test.each([
     '[Unnumbered](issues/notes.md)', '[Nested](issues/nested/03-next.md)',
   ].join(' ');
   const fetchDocument = vi.fn(async () => Response.json({
-    captureUrl: '/topics/topic#capture-source', hasSpec: true, markdown,
+    source: { url: '/topics/topic#capture-source', kind: 'capture' }, hasSpec: true, markdown,
   }));
   vi.stubGlobal('fetch', fetchDocument);
   try {

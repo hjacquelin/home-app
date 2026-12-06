@@ -13,7 +13,7 @@ import { ReminderControls } from './reminder-settings.tsx';
 import { AiContextForm, ThinkingResults } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
-import { WayfinderScreen } from './wayfinder.tsx';
+import { WayfinderSession, WayfinderScreen } from './wayfinder.tsx';
 import { TopicThread } from './topic-thread.tsx';
 import { UsageReviewResultScreen, UsageReviewScreen } from './usage-review.tsx';
 
@@ -279,7 +279,7 @@ function useTopicArchive(id: string, archived: boolean, navigate: Navigate, fini
   return { changingArchive, archiveError, changeArchive, removeTopic };
 }
 
-type TopicEditor = TopicEdit | 'capture' | 'link-spec' | { captureId: string } | { thinkingCaptureId: string } | { taskId: string };
+type TopicEditor = TopicEdit | 'capture' | 'link-spec' | 'start-initiative' | 'thinking' | { taskId: string };
 
 function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   editing: TopicEditor;
@@ -295,17 +295,17 @@ function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   if (editing === 'link-spec') {
     return <InitiativeForm topicId={id} onSaved={updated => finish(updated, 'Spec linked.')} onCancel={cancel} />;
   }
+  if (editing === 'thinking') {
+    return <AiContextForm topicId={id} onStarted={updated => finish(updated, '')} onCancel={cancel} />;
+  }
+  if (editing === 'start-initiative') {
+    return <InitiativeForm topicId={id} starting onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
+  }
   if (typeof editing === 'object') {
     if ('taskId' in editing) {
       return <AiContextForm topicId={id} taskId={editing.taskId}
         onStarted={updated => finish(updated, '')} onCancel={cancel} />;
     }
-    if ('thinkingCaptureId' in editing) {
-      return <AiContextForm topicId={id} captureId={editing.thinkingCaptureId}
-        onStarted={updated => finish(updated, '')} onCancel={cancel} />;
-    }
-    return <InitiativeForm topicId={id} captureId={editing.captureId}
-      onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
   }
   return topic && <TopicEditForm topic={topic} edit={editing} onSaved={finish} onCancel={cancel} />;
 }
@@ -370,6 +370,7 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
   const [launchError, setLaunchError] = useState('');
   const [draftError, setDraftError] = useState('');
   const [startingWayfinder, setStartingWayfinder] = useState(false);
+  const wayfinderRequest = useRef<string | null>(null);
   const busy = blocked || completingTask !== null || startingTask !== null || startingWayfinder;
 
   async function markTaskDone(taskId: string) {
@@ -400,12 +401,14 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
     }
   }
 
-  async function explore(captureId: string) {
+  async function explore() {
     if (busy) return;
     setStartingWayfinder(true);
     setLaunchError('');
     try {
-      setTopic(await startWayfinder(id, captureId, crypto.randomUUID()));
+      wayfinderRequest.current ??= crypto.randomUUID();
+      setTopic(await startWayfinder(id, wayfinderRequest.current));
+      wayfinderRequest.current = null;
     } catch {
       setLaunchError('Home couldn’t confirm the AI run. Try again.');
     } finally {
@@ -422,6 +425,19 @@ function thinkingApprovalNotice(kind: string | undefined) {
     case 'completion': return 'Task marked done.';
     default: return 'Task added.';
   }
+}
+
+function TopicActions({ topic, busy, explore, onThink, onStartInitiative }: {
+  topic: Topic; busy: boolean; explore: () => void; onThink: () => void; onStartInitiative: () => void;
+}) {
+  return <>
+    {!topic.archivedAt && <>
+      <button type="button" disabled={busy} onClick={onThink}>Think it through with AI</button>
+      <button type="button" disabled={busy} onClick={onStartInitiative}>Start an Initiative</button>
+      <button type="button" disabled={busy} onClick={explore}>Explore with Wayfinder</button>
+    </>}
+    {topic.wayfinder?.filter(run => !run.sourceCaptureId).map(run => <WayfinderSession key={run.id} run={run} />)}
+  </>;
 }
 
 function TopicScreen({ id, savedTopic, navigate }: {
@@ -475,10 +491,12 @@ function TopicScreen({ id, savedTopic, navigate }: {
       onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}>
       {topic && <>
         <ThinkingResults topic={topic} busy={readOnly} onDecision={decide} />
+
+        <TopicActions topic={topic} busy={busy} explore={explore}
+          onThink={() => setEditing('thinking')} onStartInitiative={() => setEditing('start-initiative')} />
         <TopicThread
           entries={topic.thread}
           wayfinder={topic.wayfinder}
-          onWayfinder={explore}
           previousVisit={previousVisit}
           completingTask={completingTask}
           startingTask={startingTask}
@@ -486,8 +504,6 @@ function TopicScreen({ id, savedTopic, navigate }: {
           busy={readOnly}
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
-          onStartInitiative={captureId => setEditing({ captureId })}
-          onThink={thinkingCaptureId => setEditing({ thinkingCaptureId })}
         />
         <TopicDraftActions topic={topic} disabled={readOnly} approving={approvingSpec} onApproving={setApprovingSpec}
           onDraft={startDraft} onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
@@ -553,3 +569,4 @@ export function App() {
     </>
   );
 }
+

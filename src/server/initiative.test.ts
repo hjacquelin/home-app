@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createApp } from './app.ts';
 
-it('reuses the first Initiative per Capture across concurrent requests and restart', async () => {
+it('starts multiple Initiatives from a Topic across restart', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'home-initiative-'));
   const databasePath = join(directory, 'home.sqlite');
   let app = createApp({ databasePath });
@@ -15,31 +15,31 @@ it('reuses the first Initiative per Capture across concurrent requests and resta
     } })).json();
     const topic = '/api/topics/' + source.id;
     const start = (title: string) => app.inject({
-      method: 'POST', url: `${topic}/captures/${source.captures[0].id}/initiative`,
+      method: 'POST', url: `${topic}/initiative`,
       payload: { title, summary: 'Repair the gate hinge.' },
     });
     expect((await app.inject('/api/library')).json().initiatives).toEqual([]);
     const responses = await Promise.all([start('Repair the gate'), start('Redo the gate')]);
-    expect(responses.map(response => response.statusCode).sort()).toEqual([200, 201]);
+    expect(responses.map(response => response.statusCode)).toEqual([201, 201]);
     const created = responses.find(response => response.statusCode === 201)!.json();
-    expect(responses.find(response => response.statusCode === 200)!.json().id).toBe(created.id);
+    expect(responses[1].json().id).not.toBe(created.id);
 
     await app.close();
     app = createApp({ databasePath });
-    expect((await start('Start again')).json().id).toBe(created.id);
+    expect((await start('Start again')).json().id).not.toBe(created.id);
     expect((await app.inject(topic)).json().thread).toContainEqual(expect.objectContaining({
-      kind: 'initiative-linked', initiativeTopicId: created.id, sourceCaptureId: source.captures[0].id,
+      kind: 'initiative-linked', initiativeTopicId: created.id, sourceCaptureId: null,
     }));
-    expect((await app.inject('/api/library')).json()).toMatchObject({
-      captures: [{ topicId: source.id, preview: 'Gate needs a new hinge' }],
-      initiatives: [{ topicId: created.id, preview: 'Repair the gate hinge.' }],
-    });
+    expect((await app.inject('/api/library')).json()).toEqual(expect.objectContaining({
+      captures: [expect.objectContaining({ topicId: source.id, preview: 'Gate needs a new hinge' })],
+      initiatives: expect.arrayContaining([expect.objectContaining({ topicId: created.id, preview: 'Repair the gate hinge.' })]),
+    }));
 
     const updated = (await app.inject({ method: 'POST', url: topic + '/captures', payload: {
       text: 'Improve the latch too', requestId: randomUUID(),
     } })).json();
     const relatedStart = await app.inject({
-      method: 'POST', url: `${topic}/captures/${updated.captures[1].id}/initiative`,
+      method: 'POST', url: `${topic}/initiative`,
       payload: { title: 'Improve the latch', summary: 'Fix the latch separately.' },
     });
     expect(relatedStart.statusCode).toBe(201);
@@ -60,7 +60,7 @@ it('opens a repo Spec linked at creation and keeps approval and the creation eve
       text: 'Gate needs a new hinge', requestId: randomUUID(),
     } })).json();
     const created = (await app.inject({
-      method: 'POST', url: `/api/topics/${source.id}/captures/${source.captures[0].id}/initiative`,
+      method: 'POST', url: `/api/topics/${source.id}/initiative`,
       payload: { title: 'Gate', summary: 'Fix the gate.', specReference: 'gate-spec.md' },
     })).json();
     expect(created.initiative.spec).toEqual({ reference: 'gate-spec.md', approvedAt: null });
@@ -98,7 +98,7 @@ it('serves only existing Markdown files from the Initiative repository', async (
         method: 'POST', url: '/api/captures', payload: { text: 'Gate notes', requestId: randomUUID() },
       })).json();
       const created = await app.inject({
-        method: 'POST', url: `/api/topics/${source.id}/captures/${source.captures[0].id}/initiative`,
+        method: 'POST', url: `/api/topics/${source.id}/initiative`,
         payload: { title: reference, summary: 'Repair the gate.', specReference: reference },
       });
       expect(created.statusCode).toBe(201);
@@ -120,16 +120,16 @@ it('validates Initiative inputs and records a Spec linked after creation exactly
     const post = (url: string, payload?: object) => app.inject({ method: 'POST', url, payload });
     const source = (await post('/api/captures', { text: 'Gate hinge', requestId: randomUUID() })).json();
     const sourceUrl = '/api/topics/' + source.id;
-    const start = sourceUrl + '/captures/' + source.captures[0].id + '/initiative';
+    const start = sourceUrl + '/initiative';
     const details = { title: ' Repair gate ', summary: ' Replace the hinge. ' };
     for (const payload of [undefined, {}, { ...details, title: ' ' }, { ...details, summary: false }]) {
       const response = await post(start, payload);
       expect(response.statusCode).toBe(400);
       expect(response.json()).toEqual({ message: 'Enter an Initiative name and summary.' });
     }
-    const missingCapture = await post(sourceUrl + '/captures/absent/initiative', details);
+    const missingCapture = await post('/api/topics/absent/initiative', details);
     expect(missingCapture.statusCode).toBe(404);
-    expect(missingCapture.json()).toEqual({ message: 'Capture not found in this Topic.' });
+    expect(missingCapture.json()).toEqual({ message: 'Topic not found.' });
 
     const invalidReferences = [
       ' ', 42, 'https://[invalid', 'https://user@example.com/spec', 'https://:secret@example.com/spec',
@@ -149,7 +149,7 @@ it('validates Initiative inputs and records a Spec linked after creation exactly
     const base = '/api/topics/' + id;
     const started = {
       kind: 'initiative-started', text: 'Replace the hinge.', initiativeTopicId: id,
-      sourceTopicId: source.id, sourceCaptureId: source.captures[0].id, specReference: null,
+      sourceTopicId: source.id, sourceCaptureId: null, specReference: null,
       createdAt: '2026-11-25T10:00:00.000Z',
     };
     expect(created.json()).toMatchObject({

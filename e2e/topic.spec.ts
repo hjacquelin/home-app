@@ -112,8 +112,7 @@ test('discovers an Archived Topic and reads its Thread before restoring it', asy
   await expect(page).toHaveURL(topicUrl);
   await page.reload();
   await expect(page.getByRole('region', { name: 'Thread' })).toContainText(wording);
-  await page.getByText('Capture actions', { exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Think it through with AI' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Think it through with AI' })).toHaveCount(0);
   await page.getByText('More', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Rename' })).toBeDisabled();
 

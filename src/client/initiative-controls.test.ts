@@ -65,7 +65,7 @@ test.each([undefined, 'capture'])('saves Initiative or linked Spec fields and re
     .mockResolvedValueOnce(Response.json(topic));
   vi.stubGlobal('fetch', fetch);
   const onSaved = vi.fn();
-  act(() => root.render(createElement(InitiativeForm, { topicId: topic.id, captureId, onSaved, onCancel: vi.fn() })));
+  act(() => root.render(createElement(InitiativeForm, { topicId: topic.id, starting: Boolean(captureId), onSaved, onCancel: vi.fn() })));
   container.querySelector<HTMLInputElement>('[name=spec]')!.value = ' docs/spec.md ';
   if (captureId) {
     container.querySelector<HTMLInputElement>('[name=title]')!.value = 'Repair';
@@ -78,7 +78,7 @@ test.each([undefined, 'capture'])('saves Initiative or linked Spec fields and re
   await act(async () => button(label).click());
   expect(onSaved).toHaveBeenCalledWith(topic);
   const [url, options] = fetch.mock.lastCall!;
-  expect(url).toBe(captureId ? '/api/topics/initiative/captures/capture/initiative' : '/api/topics/initiative/spec');
+  expect(url).toBe(captureId ? '/api/topics/initiative/initiative' : '/api/topics/initiative/spec');
   expect(JSON.parse(options.body)).toEqual(captureId
     ? { title: 'Repair', summary: 'Fix the gate', specReference: 'docs/spec.md' }
     : { reference: 'docs/spec.md' });

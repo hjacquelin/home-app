@@ -8,7 +8,7 @@ export type ThinkingResult =
 
 export interface ThinkingSession {
   id: string;
-  captureId: string;
+  captureId: string | null;
   status: 'starting' | 'running' | 'awaiting-reply' | 'awaiting-permission' | 'unfinished' | 'launch-uncertain' | 'ready';
   session: AiSession | null;
   result: ThinkingResult | null;
@@ -19,7 +19,7 @@ export interface ApprovedPlan {
   kind: 'plan';
   text: string;
   createdAt: string;
-  sourceCaptureId: string;
+  sourceCaptureId: string | null;
 }
 
 export function thinkingResult(message: string | null, runId: string): ThinkingResult | null {
