@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createPaseoClient, type PaseoAgentHandle, type PaseoClient } from '@getpaseo/client';
+import type { FastifyInstance } from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
@@ -251,6 +252,13 @@ function draftLifecycleFixture(draft: FakePaseo, persistent = false, mappedProje
 const repair = { number: '01', slug: 'repair', markdown: '# Repair the gate\n\nStatus: ready-for-agent\n\nBlocked by: None\n' };
 const paint = { number: '02', slug: 'paint', markdown: '# Paint the gate\n\nStatus: ready-for-agent\n\nBlocked by: 01\n' };
 
+// Approval turns are processed asynchronously (host verification, file writes), so a
+// published report must be awaited with polling rather than read immediately after emit.
+const published = async (app: FastifyInstance, url: string) => {
+  await expect.poll(async () => (await app.inject(url)).statusCode, { timeout: 5_000 }).toBe(200);
+  return app.inject(url);
+};
+
 function approvalFor(tickets: (typeof repair)[]) {
   const files = tickets.map(({ number, slug, markdown }) => [number + '-' + slug + '.md', markdown.replaceAll('\r\n', '\n')]);
   return 'Approve tickets ' + createHash('sha256').update(JSON.stringify(files)).digest('hex');
@@ -350,8 +358,7 @@ test.each(['stale revision', 'assistant text', 'canceled user turn', 'extra text
       expect(existsSync(join(repository, folder))).toBe(false);
 
       turn(null, approved);
-      const report = await app.inject(reportUrl);
-      expect(report.statusCode).toBe(200);
+      const report = await published(app, reportUrl);
       expect(report.json()).toMatchObject({
         text: 'Published 2 implementation tickets.',
         tickets: [{ label: '01-repair.md' }, { label: '02-paint.md' }],
@@ -381,7 +388,8 @@ test.each(['isolated-host', 'replacement-host'])('draft recovery on %s still req
     // A replacement host must not receive the subscription that could deliver approval.
     await draft.checked.promise;
     turn(null, approvalFor([repair]));
-    expect((await fixture.app.inject(reportUrl)).statusCode).toBe(host === 'isolated-host' ? 200 : 404);
+    await expect.poll(async () => (await fixture.app.inject(reportUrl)).statusCode,
+      { timeout: 5_000 }).toBe(host === 'isolated-host' ? 200 : 404);
     expect(existsSync(join(fixture.repository, folder))).toBe(host === 'isolated-host');
     if (host === 'replacement-host') {
       draft.host = 'isolated-host';
@@ -473,7 +481,8 @@ test('retains the dedicated draft workspace when tickets are published before th
       userMessage: approval, finalMessage: null,
     });
 
-    expect((await app.inject('/api/reports/' + id)).statusCode).toBe(200);
+    await expect.poll(async () => (await app.inject('/api/reports/' + id)).statusCode,
+      { timeout: 5_000 }).toBe(200);
     await app.inject({ method: 'POST', url: url + '/archive' });
     expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(409);
     response.resolve();
@@ -508,8 +517,7 @@ test('publishes the maximum allowed proposal with padded numbers and bounded tic
     const command = approvalFor(tickets);
     turn(JSON.stringify({ ...proposal(tickets), approvalCommand: command }).padEnd(128_000));
     turn(null, command);
-    const report = await app.inject(reportUrl);
-    expect(report.statusCode).toBe(200);
+    const report = await published(app, reportUrl);
     expect(report.json().text).toBe('Published 99 implementation tickets.');
     expect(readdirSync(join(repository, folder))).toHaveLength(99);
     for (const [index, ticket] of [[0, first], [98, last]] as const) {
@@ -540,7 +548,7 @@ test.each(['identical', 'different content', 'extra file', 'missing file'] as co
       expect((await app.inject(reportUrl)).statusCode).toBe(404);
 
       turn(null, approvalFor([repair]));
-      const report = await app.inject(reportUrl);
+      const report = existing === 'identical' ? await published(app, reportUrl) : await app.inject(reportUrl);
       if (existing === 'identical') {
         expect(report.statusCode).toBe(200);
         expect(report.json()).toMatchObject({
