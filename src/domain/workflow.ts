@@ -1,5 +1,5 @@
 import type { AiReport, TaskRun } from './ai.ts';
-import type { ApprovedPlan, ThinkingRun, ThinkingSession } from './thinking.ts';
+import type { ApprovedPlan, ThinkingRun } from './thinking.ts';
 
 import type { WayfinderMap, WayfinderRun } from './wayfinder.ts';
 
@@ -60,7 +60,6 @@ export interface Topic {
   captures: Capture[];
   thread: ThreadEntry[];
   initiative: Initiative | null;
-  thinking?: ThinkingSession[];
   wayfinder?: WayfinderRun[];
 }
 

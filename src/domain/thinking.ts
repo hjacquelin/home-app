@@ -26,7 +26,16 @@ export interface ThinkingRun {
   taskId: string | null;
 }
 
+import type { ThreadEntry } from './workflow.ts';
+
+/** A thinking run is active from its start until it finishes or is abandoned. */
+export function hasActiveThinkingRun(entries: ThreadEntry[]): boolean {
+  return entries.some(entry => entry.kind === 'thinking-run'
+    && entry.status !== 'ready' && entry.status !== 'unfinished');
+}
+
 export interface ApprovedPlan {
+  /** The id of the approved thinking run: the plan entry reuses it so its Thread anchor (#plan-<runId>) matches the run entry. */
   id: string;
   kind: 'plan';
   text: string;

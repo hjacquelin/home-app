@@ -10,18 +10,17 @@ import type { LaunchIntent, RunIntent } from './paseo-adapter.ts';
 
 import { topicContext } from './topic-context.ts';
 
-type SessionRow = Omit<ThinkingSession, 'session' | 'result'> & {
+type RunRow = {
+  id: string;
+  captureId: string | null;
+  status: ThinkingSession['status'];
   hostId: string | null;
   agentId: string;
   sessionConfirmed: number;
   result: string | null;
-};
-
-type RunRow = Omit<ThinkingRun, 'session' | 'result'> & {
-  hostId: string | null;
-  agentId: string;
-  sessionConfirmed: number;
-  result: string | null;
+  decision: 'accept' | 'decline' | null;
+  taskId: string | null;
+  createdAt: string;
 };
 
 type PendingSession = RunIntent & { hostId: string | null; confirmed: number };
@@ -111,7 +110,10 @@ export class ThinkingStore {
     const createdColumn = database.prepare("SELECT name FROM pragma_table_info('thinking_sessions') WHERE name = 'created_at'").get();
     immediateTransaction(database, () => {
       if (!createdColumn) database.exec('ALTER TABLE thinking_sessions ADD COLUMN created_at TEXT');
-      database.exec("UPDATE thinking_sessions SET created_at = datetime('now') WHERE created_at IS NULL");
+      // Legacy runs persisted no start time (only decided_at), so no exact timestamp can be
+      // recovered for them; stamp the migration time and keep insertion order. A display
+      // fallback for these runs is pending a user decision.
+      database.exec("UPDATE thinking_sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE created_at IS NULL");
     });
   }
 
@@ -253,34 +255,32 @@ export class ThinkingStore {
     });
   }
 
-  sessions(topicId: string): ThinkingSession[] {
-    const rows = this.database.prepare(`
+  private runRows(topicId: string): RunRow[] {
+    return this.database.prepare(`
       SELECT id, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        CASE WHEN decision IS NULL THEN result ELSE NULL END AS result, session_confirmed AS sessionConfirmed
-      FROM thinking_sessions WHERE topic_id = ? ORDER BY rowid DESC
-    `).all(topicId) as unknown as SessionRow[];
-    return rows.map(({ hostId, agentId, sessionConfirmed, result, ...session }) => ({
-      ...session,
-      result: result ? JSON.parse(result) as ThinkingResult : null,
-      session: hostId && sessionConfirmed ? sessionLinks(hostId, agentId) : null,
-    }));
+        result, decision, task_id AS taskId, COALESCE(created_at, '') AS createdAt, session_confirmed AS sessionConfirmed
+      FROM thinking_sessions WHERE topic_id = ? ORDER BY rowid
+    `).all(topicId) as unknown as RunRow[];
   }
 
-  runs(topicId: string): ThinkingRun[] {
-    const rows = this.database.prepare(`
-      SELECT id, COALESCE(created_at, '') AS createdAt, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        result, decision, task_id AS taskId, session_confirmed AS sessionConfirmed
-      FROM thinking_sessions WHERE topic_id = ? ORDER BY createdAt, rowid
-    `).all(topicId) as unknown as RunRow[];
-    return rows.map(({ hostId, agentId, sessionConfirmed, result, ...run }) => ({
+  private toRun(row: RunRow): ThinkingRun {
+    const { hostId, agentId, sessionConfirmed, ...run } = row;
+    return {
       ...run,
       kind: 'thinking-run' as const,
-      result: result ? JSON.parse(result) as ThinkingResult : null,
+      result: run.result ? JSON.parse(run.result) as ThinkingResult : null,
       session: hostId && sessionConfirmed ? sessionLinks(hostId, agentId) : null,
-    }));
+    };
+  }
+
+  // Insertion order; the Thread re-sorts entries by start time when it assembles them.
+  runs(topicId: string): ThinkingRun[] {
+    return this.runRows(topicId).map(row => this.toRun(row));
   }
 
   plans(topicId: string): ApprovedPlan[] {
+    // An accepted plan keeps the id of the thinking run that proposed it, so its Thread
+    // entry anchors to the run entry (#plan-<runId>) and clients can resolve the link.
     return this.database.prepare(`
       SELECT id, 'plan' AS kind, capture_id AS sourceCaptureId, decided_at AS createdAt, json_extract(result, '$.text') AS text
       FROM thinking_sessions WHERE topic_id = ? AND decision = 'accept' AND json_extract(result, '$.kind') = 'plan'

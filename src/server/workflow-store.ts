@@ -279,12 +279,10 @@ export class WorkflowStore {
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
-    const thinking = this.thinking.sessions(id);
     const wayfinder = this.wayfinder.sessions(id);
     const deletionBlocker = topic.archivedAt && this.topicDeletionBlocker(id);
     return {
       ...topic, captures, thread, initiative: this.initiatives.get(id),
-      ...(thinking.length ? { thinking } : {}),
       ...(wayfinder.length ? { wayfinder } : {}),
       ...(deletionBlocker ? { deletionBlocker } : {}),
     };

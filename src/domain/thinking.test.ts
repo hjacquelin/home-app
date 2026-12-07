@@ -1,5 +1,21 @@
 import { expect, test } from 'vitest';
-import { thinkingResult } from './thinking.ts';
+import type { ThreadEntry } from './workflow.ts';
+import { hasActiveThinkingRun, thinkingResult } from './thinking.ts';
+
+const entry = (kind: string, status: string) => ({ kind, status }) as unknown as ThreadEntry;
+
+test.each(['starting', 'running', 'failed'])('treats a %s thinking run as active', status => {
+  expect(hasActiveThinkingRun([entry('thinking-run', status)])).toBe(true);
+});
+
+test.each(['ready', 'unfinished'])('treats a %s thinking run as finished', status => {
+  expect(hasActiveThinkingRun([entry('thinking-run', status)])).toBe(false);
+});
+
+test('ignores finished runs and unrelated Thread entries', () => {
+  expect(hasActiveThinkingRun([])).toBe(false);
+  expect(hasActiveThinkingRun([entry('capture', 'open'), entry('thinking-run', 'ready')])).toBe(false);
+});
 
 const runId = 'thinking-run';
 const proposal = { version: 1, runId, kind: 'plan', text: 'Measure the gap.' };

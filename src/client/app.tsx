@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Topic, TopicPreview } from '../domain/workflow.ts';
+import { hasActiveThinkingRun } from '../domain/thinking.ts';
+import type { ThreadEntry, Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { ActiveTopicControl } from './active-topic-control.tsx';
 import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getPendingWorkspaceCleanup, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
@@ -127,18 +128,14 @@ function hasActiveTopicRun(topic: Topic | null) {
   if (!topic) return false;
   return Boolean(
     topic.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run) ||
-    topic.thinking?.some(session => session.status !== 'ready' && session.status !== 'unfinished') ||
+    hasActiveThinkingRun(topic.thread) ||
     topic.wayfinder?.some(run => run.status !== 'completed' && run.status !== 'no-map'),
   );
 }
 
-type Addition = 'reflection' | 'takeaway' | 'capture' | 'task';
-
-function AddToTopic({ busy, onAdd, onThink, onStartInitiative, onExplore }: {
+function AddToTopic({ busy, onAdd, onExplore }: {
   busy: boolean;
-  onAdd: (edit: Addition) => void;
-  onThink: () => void;
-  onStartInitiative: () => void;
+  onAdd: (edit: TopicEditor) => void;
   onExplore: () => void;
 }) {
   const addSheet = useRef<HTMLDialogElement>(null);
@@ -161,8 +158,8 @@ function AddToTopic({ busy, onAdd, onThink, onStartInitiative, onExplore }: {
           <button type="button" disabled={busy} aria-label="Save a takeaway" onClick={() => addToTopic(() => onAdd('takeaway'))}>Takeaway</button>
           <button type="button" disabled={busy} aria-label="Add a related Capture" onClick={() => addToTopic(() => onAdd('capture'))}>Related Capture</button>
           <button type="button" disabled={busy} aria-label="Add a task" onClick={() => addToTopic(() => onAdd('task'))}>Task</button>
-          <button type="button" disabled={busy} aria-label="Think it through with AI" onClick={() => addToTopic(onThink)}>Think it through with AI</button>
-          <button type="button" disabled={busy} aria-label="Start an Initiative" onClick={() => addToTopic(onStartInitiative)}>Start an Initiative</button>
+          <button type="button" disabled={busy} aria-label="Think it through with AI" onClick={() => addToTopic(() => onAdd('thinking'))}>Think it through with AI</button>
+          <button type="button" disabled={busy} aria-label="Start an Initiative" onClick={() => addToTopic(() => onAdd('start-initiative'))}>Start an Initiative</button>
           <button type="button" disabled={busy} aria-label="Explore with Wayfinder" onClick={() => addToTopic(onExplore)}>Explore with Wayfinder</button>
         </div>
         <button type="button" onClick={() => addSheet.current?.close()}>Cancel</button>
@@ -201,7 +198,7 @@ function TopicAvailability({ topic, failed }: { topic: Topic | null; failed: boo
   );
 }
 
-function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, onDelete, onThink, onStartInitiative, onExplore, children }: {
+function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, onDelete, onExplore, children }: {
   topic: Topic | null;
   failed: boolean;
   notice: string;
@@ -210,8 +207,6 @@ function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, on
   onEdit: (edit: TopicEditor) => void;
   onArchive: () => void;
   onDelete: () => void;
-  onThink: () => void;
-  onStartInitiative: () => void;
   onExplore: () => void;
   children?: ReactNode;
 }) {
@@ -227,7 +222,7 @@ function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, on
       <TopicAvailability topic={topic} failed={failed} />
       {errors.filter(Boolean).map(message => <p key={message} className="error" role="alert">{message}</p>)}
       {children}
-      {canAdd && <AddToTopic busy={busy} onAdd={onEdit} onThink={onThink} onStartInitiative={onStartInitiative} onExplore={onExplore} />}
+      {canAdd && <AddToTopic busy={busy} onAdd={onEdit} onExplore={onExplore} />}
     </div>
   );
 }
@@ -471,7 +466,8 @@ function TopicScreen({ id, savedTopic, navigate }: {
     setDecidingThinking(true);
     setDecisionError('');
     setNotice('');
-    const result = topic.thinking?.find(session => session.id === id)?.result;
+    const result = topic.thread.find((entry): entry is Extract<ThreadEntry, { kind: 'thinking-run' }> =>
+      entry.kind === 'thinking-run' && entry.id === id)?.result;
     try {
       const updated = await decideThinking(topic.id, id, decision);
       finish(updated, decision === 'decline' ? 'Suggestion declined.' : thinkingApprovalNotice(result?.kind));
@@ -491,8 +487,7 @@ function TopicScreen({ id, savedTopic, navigate }: {
   return (
     <TopicFrame topic={topic} failed={failed} notice={notice} busy={busy}
       errors={[archiveError, draftError, launchError, completionError, decisionError]}
-      onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}
-      onThink={() => setEditing('thinking')} onStartInitiative={() => setEditing('start-initiative')} onExplore={explore}>
+      onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic} onExplore={explore}>
       {topic && <>
         <TopicWayfinderSessions topic={topic} />
         <TopicThread

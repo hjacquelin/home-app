@@ -19,6 +19,9 @@ The content of a **Topic**, including its **Captures**, **Reflections**, **Takea
 **AI thinking report**:
 The response the AI returns when the user thinks through a **Topic** with AI. The report keeps its place in the **Thread** from the start of the run and records any proposal even after the user approves it.
 
+**Thinking run**:
+A single AI session that the user starts by thinking through a **Topic** with AI. The run keeps its place in the **Thread** from its start time, and its **AI thinking report** appears there when the AI responds.
+
 **Reflection**:
 An observation the user adds to a capture, often after thinking about it again or seeing what happened.
 

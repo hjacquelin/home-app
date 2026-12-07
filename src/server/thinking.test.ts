@@ -5,9 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { expect, test } from 'vitest';
+import type { ThinkingRun } from '../domain/thinking.ts';
 import type { Topic } from '../domain/workflow.ts';
 import { createApp } from './app.ts';
 import { FakePaseo } from './fake-paseo.ts';
+
+const singleRun = (topic: Topic): ThinkingRun => {
+  const runs = topic.thread.filter((entry): entry is ThinkingRun => entry.kind === 'thinking-run');
+  expect(runs).toHaveLength(1);
+  return runs[0];
+};
 
 async function save(app: FastifyInstance, text: string) {
   return (await app.inject({ method: 'POST', url: '/api/captures', payload: { text, requestId: randomUUID() } })).json<Topic>();
@@ -57,14 +64,14 @@ test('thinking can start with a focused question and only shares explicitly sele
       paseo.emit(run.agentId, {
         agentId: run.agentId, status: 'turn-ended', outcome: 'completed', turnId: randomUUID(), finalMessage,
       });
-      expect((await app.inject(topicUrl)).json<Topic>().thinking).toMatchObject([
-        { status: 'awaiting-reply', result: null },
-      ]);
+      expect(singleRun((await app.inject(topicUrl)).json<Topic>())).toMatchObject({
+        status: 'awaiting-reply', result: null,
+      });
     }
     result(paseo, { kind: 'question', text: 'What would you like to change about the hallway?' }, 'question');
 
     const reopened = (await app.inject(topicUrl)).json<Topic>();
-    expect(reopened.thinking?.[0].result).toEqual({ kind: 'question', text: 'What would you like to change about the hallway?' });
+    expect(singleRun(reopened).result).toEqual({ kind: 'question', text: 'What would you like to change about the hallway?' });
     expect(reopened.thread.map(entry => entry.kind)).toEqual(['original-capture', 'thinking-run']);
     const decision = await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
@@ -113,7 +120,7 @@ test('invalid Thinking results leave the Thread unchanged and cannot be accepted
         agentId: run.agentId, status: 'turn-ended', outcome: 'completed', turnId: randomUUID(), finalMessage,
       });
       const reopened = (await app.inject(url)).json<Topic>();
-      expect(reopened.thinking, finalMessage).toMatchObject([{ id: runId, status: 'awaiting-reply', result: null }]);
+      expect(singleRun(reopened), finalMessage).toMatchObject({ id: runId, status: 'awaiting-reply', result: null });
       expect(reopened.thread).toEqual([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: runId })]);
     }
     expect((await app.inject({
@@ -122,7 +129,7 @@ test('invalid Thinking results leave the Thread unchanged and cannot be accepted
 
     const text = 'x'.repeat(24_000 - JSON.stringify({ ...plan, text: '' }).length);
     result(paseo, { kind: 'plan', text });
-    const [ready] = (await app.inject(url)).json<Topic>().thinking!;
+    const ready = singleRun((await app.inject(url)).json<Topic>());
     expect(ready.status).toBe('ready');
     expect(ready.result?.kind).toBe('plan');
     expect(ready.result?.text.length).toBe(text.length);
@@ -155,9 +162,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     const start = (url: string, payload: object) => app.inject({ method: 'POST', url, payload });
     const launched = await start(thinkingUrl(topic), { requestId });
     expect(launched.statusCode).toBe(202);
-    expect(launched.json<Topic>().thinking).toMatchObject([
-      { id: requestId, captureId: null, status: 'running' },
-    ]);
+    expect(singleRun(launched.json<Topic>())).toMatchObject({ id: requestId, captureId: null, status: 'running' });
     expect((await start(captureUrl + '/' + relatedCapture.id + '/thinking', { requestId })).statusCode).toBe(404);
     const run = result(paseo, plan);
     const other = await save(app, 'A separate project.');
@@ -171,9 +176,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     app = createApp({ databasePath });
     const pending = (await app.inject(topicUrl)).json<Topic>();
     expect(pending.thread).toEqual([...withNote.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id })]);
-    expect(pending.thinking).toMatchObject([
-      { id: run.id, captureId: null, status: 'ready', result: plan },
-    ]);
+    expect(singleRun(pending)).toMatchObject({ id: run.id, captureId: null, status: 'ready', result: plan });
     const approved = await app.inject({
       method: 'POST', url: decisionUrl(topic, run.id), payload: { decision: 'accept' },
     });
@@ -182,7 +185,7 @@ test('an accepted plan stays in the Thread after restart', async () => {
     app = createApp({ databasePath });
     const reopened = (await app.inject(topicUrl)).json<Topic>();
     expect(reopened.captures).toEqual(withRelated.captures);
-    expect(reopened.thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
+    expect(singleRun(reopened).session).toEqual(expect.any(Object));
     expect(reopened.thread).toMatchObject([
       ...withNote.thread,
       expect.objectContaining({ kind: 'thinking-run', id: run.id, decision: 'accept', result: plan, taskId: null }),
@@ -229,7 +232,7 @@ test('AI can suggest completion only for open user tasks in the current Topic an
     await start();
     result(paseo, { kind: 'completion', taskId: outside, text: 'Outside Task done.' }, 'outside');
     result(paseo, { kind: 'completion', taskId: aiTask, text: 'AI Task done.' }, 'ai');
-    expect((await reopen()).thinking?.[0].result).toBeNull();
+    expect(singleRun(await reopen()).result).toBeNull();
     const declined = result(paseo, { kind: 'completion', taskId: task, text: 'The samples look good.' });
     expect((await reopen()).thread.find(entry => entry.id === task)).toMatchObject({ status: 'open' });
     expect((await decide(declined.id, 'decline')).statusCode).toBe(200);
@@ -264,7 +267,7 @@ test('recovers a Thinking result that finished while Home was offline and the To
     const plan = { kind: 'plan', text: 'Measure the hinge, then choose a matching replacement.' };
     result(paseo, plan);
     app = createApp(options);
-    await expect.poll(async () => (await app.inject(url)).json<Topic>().thinking?.[0].result).toEqual(plan);
+    await expect.poll(async () => singleRun((await app.inject(url)).json<Topic>()).result).toEqual(plan);
     expect(paseo.launches).toHaveLength(1);
     expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
   } finally {
@@ -287,38 +290,38 @@ test('only a new completed turn from the Thinking agent can replace its question
       nativeUrl: 'paseo://h/local%20pc/agent/' + run.agentId,
       browserUrl: 'https://app.paseo.sh/h/local%20pc/agent/' + run.agentId,
     };
-    expect(response.json<Topic>().thinking).toMatchObject([{ status: 'running', session, result: null }]);
+    expect(singleRun(response.json<Topic>())).toMatchObject({ status: 'running', session, result: null });
 
     const question = { kind: 'question', text: 'Where is more light needed?' };
     const plan = { kind: 'plan', text: 'Add a lamp by the front door.' };
     const reopen = async () => (await app.inject(topicUrl)).json<Topic>();
     paseo.emit(run.agentId, { status: 'awaiting-permission' });
-    expect((await reopen()).thinking).toMatchObject([{ status: 'awaiting-permission', result: null }]);
+    expect(singleRun(await reopen())).toMatchObject({ status: 'awaiting-permission', result: null });
     paseo.emit(run.agentId, { status: 'turn-succeeded', agentId: run.agentId, turnId: 'question' });
-    expect((await reopen()).thinking).toMatchObject([{ status: 'awaiting-permission', result: null }]);
+    expect(singleRun(await reopen())).toMatchObject({ status: 'awaiting-permission', result: null });
 
     result(paseo, question, 'question');
-    const waiting = (await reopen()).thinking;
-    expect(waiting).toMatchObject([{ status: 'awaiting-reply', session, result: question }]);
+    const waiting = singleRun(await reopen());
+    expect(waiting).toMatchObject({ status: 'awaiting-reply', session, result: question });
 
     result(paseo, plan, 'question');
-    expect((await reopen()).thinking).toEqual(waiting);
+    expect(singleRun(await reopen())).toEqual(waiting);
     const ended = {
       status: 'turn-ended', agentId: run.agentId, turnId: 'answer', outcome: 'completed',
       finalMessage: JSON.stringify({ version: 1, runId: run.id, ...plan }),
     } as const;
     paseo.emit(run.agentId, { ...ended, agentId: randomUUID() });
-    expect((await reopen()).thinking).toEqual(waiting);
+    expect(singleRun(await reopen())).toEqual(waiting);
     paseo.emit(run.agentId, { ...ended, turnId: '' });
-    expect((await reopen()).thinking).toEqual(waiting);
+    expect(singleRun(await reopen())).toEqual(waiting);
     paseo.emit(run.agentId, { ...ended, outcome: 'canceled' });
-    expect((await reopen()).thinking).toMatchObject([{ status: 'unfinished', result: question }]);
+    expect(singleRun(await reopen())).toMatchObject({ status: 'unfinished', result: question });
 
     paseo.emit(run.agentId, ended);
     const ready = await reopen();
-    expect(ready.thinking).toMatchObject([{ status: 'ready', session, result: plan }]);
+    expect(singleRun(ready)).toMatchObject({ status: 'ready', session, result: plan });
     result(paseo, question, 'late-turn');
-    expect((await reopen()).thinking).toEqual(ready.thinking);
+    expect(singleRun(await reopen())).toEqual(singleRun(ready));
     expect(ready.thread.map(entry => entry.kind)).toEqual(['original-capture', 'thinking-run']);
     expect(ready.thread).toMatchObject([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id, result: plan })]);
 
@@ -329,7 +332,7 @@ test('only a new completed turn from the Thinking agent can replace its question
     for (const decision of ['decline', 'decline']) {
       const declined = await decide(decision);
       expect(declined.statusCode).toBe(200);
-      expect(declined.json<Topic>().thinking).toEqual([expect.objectContaining({ result: null, session: expect.any(Object) })]);
+      expect(singleRun(declined.json<Topic>()).session).toEqual(expect.any(Object));
       expect(declined.json<Topic>().thread).toEqual([...topic.thread, expect.objectContaining({ kind: 'thinking-run', id: run.id, decision: 'decline', result: plan })]);
     }
     expect((await decide('accept')).statusCode).toBe(409);
@@ -522,7 +525,8 @@ test('rejects invalid Thinking requests without opening a session', async () => 
     expect((await start({ requestId, includedTopicIds: [randomUUID()] })).statusCode).toBe(404);
     expect(paseo.launches).toHaveLength(0);
     expect(paseo.workspaces).toHaveLength(0);
-    expect((await app.inject('/api/topics/' + topic.id)).json<Topic>().thinking ?? []).toEqual([]);
+    expect((await app.inject('/api/topics/' + topic.id)).json<Topic>()
+      .thread.filter(entry => entry.kind === 'thinking-run')).toEqual([]);
   } finally {
     await app.close();
   }
@@ -571,8 +575,11 @@ test('migrates existing Capture thinking sessions and retains their conversation
     db.close();
     app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
     const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
-    expect(reopened.thinking).toMatchObject([{ id: requestId, captureId: topic.captures[0].id, result: { text: 'What next?' } }]);
-    expect(reopened.thread.map(entry => entry.kind)).toContain('thinking-run');
+    const run = reopened.thread.find(entry => entry.kind === 'thinking-run');
+    expect(run).toMatchObject({ id: requestId, captureId: topic.captures[0].id, result: { text: 'What next?' } });
+    // Recovered legacy runs kept no start time, so they are stamped at migration time
+    // and sort after the entries that already carried timestamps.
+    expect(reopened.thread.at(-1)).toBe(run);
     expect((await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/thinking', payload: { requestId: randomUUID() } })).statusCode).toBe(202);
   } finally {
     await app.close();

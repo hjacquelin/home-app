@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { reportPath, runStatuses, SessionLinks } from './ai-reports.tsx';
-import type { Task, ThreadEntry } from '../domain/workflow.ts';
+import type { ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 import { ProposalDecision } from './thinking-controls.tsx';
@@ -114,6 +114,8 @@ function approvedTarget(entry: EntryOf<'thinking-run'>, entries: ThreadEntry[]) 
     return entries.some(candidate => candidate.kind === 'task' && candidate.id === entry.taskId)
       ? { href: '#task-' + entry.taskId, label: 'View approved task' } : null;
   }
+  // An accepted plan keeps the id of the thinking run that proposed it, so this resolves
+  // to the plan entry anchored at #plan-<runId> in the Thread.
   if (entry.result.kind === 'plan' &&
     entries.some(candidate => candidate.kind === 'plan' && candidate.id === entry.id)) {
     return { href: '#plan-' + entry.id, label: 'View approved plan' };
@@ -129,7 +131,8 @@ function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
 }) {
   const result = entry.result;
   const task = result?.kind === 'completion'
-    ? entries.find(candidate => candidate.kind === 'task' && candidate.id === result.taskId) as Task | undefined
+    ? entries.find((candidate): candidate is Extract<ThreadEntry, { kind: 'task' }> =>
+        candidate.kind === 'task' && candidate.id === result.taskId)
     : null;
   const approved = approvedTarget(entry, entries);
   return <>
