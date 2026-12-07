@@ -12,7 +12,11 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed). Before publishing a spec that makes claims about historical records, run the pre-spec check in `implementation.md`.
+
+## When an implementation ticket is ready to close
+
+The integration worker closes an ordinary implementation ticket after the work is merged and verified: check every acceptance criterion against the current code, record the verification result and commit SHA under the issue's Comments, then set `Status: resolved`. Keep the ticket open when a criterion is unmet.
 
 ## When a skill says "fetch the relevant ticket"
 

@@ -1,5 +1,44 @@
+import { writeFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { test } from './fixtures.ts';
+import { test as appTest } from './fixtures.ts';
+
+// Focused diagnostics for the notification flow, scoped to this file so other
+// specs pay no trace overhead. retain-on-failure keeps the trace of the first
+// failing attempt even under the default no-retries config, and when a test
+// fails the fixture records the browser version and the effective notification
+// permission for the tested app origin as a JSON artifact.
+const test = appTest.extend<{ notificationDiagnostics: void }>({
+  notificationDiagnostics: [async ({ browser, page, baseURL }, use, testInfo) => {
+    await use();
+    if (testInfo.status === testInfo.expectedStatus) return;
+    const errors: string[] = [];
+    let browserVersion: string | null = null;
+    let notificationPermission: string | null = null;
+    try {
+      browserVersion = await browser.version();
+    } catch (error) {
+      errors.push(`browser version: ${String(error)}`);
+    }
+    try {
+      const origin = baseURL ? new URL(baseURL).origin : null;
+      if (origin) {
+        // Read the permission from the app origin itself, navigating there if
+        // the test failed before reaching it.
+        if (new URL(page.url()).origin !== origin) await page.goto(origin, { timeout: 5_000 });
+        notificationPermission = await page.evaluate(() => Notification.permission);
+      }
+    } catch (error) {
+      errors.push(`notification permission: ${String(error)}`);
+    }
+    // Write the file before attaching so the artifact exists on disk even with
+    // reporters that do not materialize body attachments.
+    const file = testInfo.outputPath('notification-diagnostics.json');
+    writeFileSync(file, JSON.stringify({ browserVersion, notificationPermission, errors }, null, 2));
+    await testInfo.attach('notification-diagnostics', { path: file, contentType: 'application/json' });
+  }, { auto: true }],
+});
+
+test.use({ trace: 'retain-on-failure' });
 
 test('enables reminders after Chrome grants permission and can opt out', async ({ context, page }) => {
   const endpoint = 'https://fcm.googleapis.com/wp/pixel';
