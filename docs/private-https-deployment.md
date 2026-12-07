@@ -26,10 +26,10 @@ npm run build
 $env:HOME_HOST = '<Windows LAN IPv4>'
 $env:HOME_PORT = '3030'
 $env:HOME_DATABASE_PATH = 'data/home-private-https-check.sqlite'
-node --env-file=data/home-reminders.env src/server/main.ts
+npm start
 ```
 
-For regular use, set `HOME_DATABASE_PATH` to the normal database path. If you are running without reminders, use `npm start` with the same listener settings. Keep Home running and the PC awake.
+For regular use, set `HOME_DATABASE_PATH` to the normal database path. The reminders file is optional. Keep Home running and the PC awake.
 
 From the proxy's network context, request `http://<Windows LAN IPv4>:3030/` and `http://<Windows LAN IPv4>:3030/api/reminders`. Expect HTML and JSON respectively. From another LAN device, try the same backend port and confirm it is unreachable. A Windows client can use `Test-NetConnection <Windows LAN IPv4> -Port 3030` and check that `TcpTestSucceeded` is false.
 

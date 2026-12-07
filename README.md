@@ -14,6 +14,8 @@ npm start
 
 Home defaults to `127.0.0.1:3030` and saves to `data/home.sqlite`. Set `HOME_HOST` to choose the listening address, `HOME_PORT` to change the port, or `HOME_DATABASE_PATH` to store SQLite elsewhere on the PC.
 
+`npm start` loads the optional local files `data/home-reminders.env` and `data/home-draft.host.env` in that order. If a key appears in both files, the second file wins. Variables already set in your shell take precedence over both files.
+
 For the private HTTPS deployment, replace the example address with the Windows PC's LAN IPv4 address and run these commands from the repository root after building Home.
 
 ```powershell
@@ -77,7 +79,7 @@ HOME_VAPID_PUBLIC_KEY=<generated public key>
 HOME_VAPID_PRIVATE_KEY=<generated private key>
 ```
 
-Start Home with `node --env-file=data/home-reminders.env src/server/main.ts`. In the installed Pixel app, open **Home**, choose **Enable reminders**, and allow notifications. Home remembers one Chrome subscription. **Disable reminders** removes it.
+Start Home with `npm start`. In the installed Pixel app, open **Home**, choose **Enable reminders**, and allow notifications. Home remembers one Chrome subscription. **Disable reminders** removes it.
 
 A Capture save or deliberate Topic revisit starts a seven-day inactivity period. Home checks for a due reminder at startup and every five minutes. Chrome's push service can queue the reminder for up to five minutes. The notification opens Home and its message is stored in the service worker.
 

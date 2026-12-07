@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "start": "node src/server/main.ts",
+    "start": "node --env-file-if-exists=data/home-reminders.env --env-file-if-exists=data/home-draft.host.env src/server/main.ts",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
     "test:mutation": "fallow mutation --all --config .fallow-mutation.json",
