@@ -1,6 +1,6 @@
 # Read AI thinking reports in the Topic Thread
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -31,6 +31,7 @@ Move **Think it through with AI**, **Start an Initiative**, and **Explore with W
 - Render the full user-facing response inline and preserve existing Paseo conversation links. Remove the separate above-Thread presentation of the same run.
 - Keep an unapproved proposal within its report. Approval creates the existing task or plan as a separate Thread item and replaces the approval control with a link to it. Approving an AI-owned task still requires a separate user action to run it.
 - Include completed reports from the Threads selected for a later thinking run. Identify them as AI output and convey the current approval state of any proposal.
+- Legacy thinking runs persisted no start time, so none can be recovered for them. Keep them undated through the migration and group them at the head of the Thread under “Earlier runs · start time unknown” in their recorded order, while dated entries stay chronological. Never invent a timestamp.
 
 ## Testing Decisions
 
