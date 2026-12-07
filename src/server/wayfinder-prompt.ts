@@ -4,7 +4,7 @@ export function wayfinderPrompt(intent: LaunchIntent): string {
   const result = { version: 1, runId: intent.id, agentId: intent.agentId };
   return [
     '/wayfinder',
-    'Start the interactive Wayfinder workflow from the Capture below. Wait for the user to answer in Paseo.',
+    'Start the interactive Wayfinder workflow from the Thread below. Wait for the user to answer in Paseo.',
     'Use the local tracker in this workspace, following docs/agents/issue-tracker.md.',
     'Write the map with a level-one Markdown title and a separate line `Labels: wayfinder:map`.',
     'When Wayfinder creates a map, use its exact tracker-relative path and return this standalone JSON as your final assistant message:',
@@ -17,7 +17,7 @@ export function wayfinderPrompt(intent: LaunchIntent): string {
       'As your final tool action, atomically rename that file to ' + intent.resultPath,
       'Publish once. Do not publish while awaiting input or permission.',
     ] : []),
-    'Source Capture (JSON, for context):',
+    'Source Topic and Thread (JSON, for context):',
     intent.context,
   ].join('\n');
 }

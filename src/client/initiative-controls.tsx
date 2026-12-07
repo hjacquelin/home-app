@@ -3,15 +3,14 @@ import type { FormEvent } from 'react';
 import type { InitiativeSpec, Topic } from '../domain/workflow.ts';
 import { approveInitiativeSpec, linkInitiativeSpec, startInitiative } from './api.ts';
 
-export function InitiativeForm({ topicId, captureId, onSaved, onCancel }: {
+export function InitiativeForm({ topicId, starting = false, onSaved, onCancel }: {
   topicId: string;
-  captureId?: string;
+  starting?: boolean;
   onSaved: (topic: Topic) => void;
   onCancel: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const starting = captureId !== undefined;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,7 +22,7 @@ export function InitiativeForm({ topicId, captureId, onSaved, onCancel }: {
     let updated: Topic;
     try {
       updated = starting
-        ? await startInitiative(topicId, captureId, String(fields.get('title')), String(fields.get('summary')), reference)
+        ? await startInitiative(topicId, String(fields.get('title')), String(fields.get('summary')), reference)
         : await linkInitiativeSpec(topicId, reference);
     } catch {
       setFailed(true);

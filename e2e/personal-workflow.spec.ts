@@ -50,9 +50,9 @@ test('finds the personal workflow exploration and implementation from Home after
     await page.getByRole('button', { name: 'Add a reflection' }).click();
     await page.getByRole('textbox', { name: 'Your reflection' }).fill('A short cue would help me find this again.');
     await page.getByRole('button', { name: 'Save reflection' }).click();
-    await page.getByText('Capture actions', { exact: true }).click();
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Explore with Wayfinder' }).click();
-    await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const exploration = paseo.launches[0];
     paseo.emit(exploration.agentId, {
       status: 'turn-ended', agentId: exploration.agentId, turnId: 'exploration', outcome: 'completed',
@@ -62,9 +62,9 @@ test('finds the personal workflow exploration and implementation from Home after
     await thread.getByRole('link', { name: mapTitle }).click();
     await page.getByRole('link', { name: 'Open Spec' }).click();
     await expect(page.getByRole('heading', { name: specTitle })).toBeVisible();
-    await page.getByRole('link', { name: 'Source Capture' }).click();
+    await page.getByRole('link', { name: 'Source Topic' }).click();
 
-    await page.getByText('Capture actions', { exact: true }).click();
+    await page.getByRole('button', { name: 'Add to Topic' }).click();
     await page.getByRole('button', { name: 'Start an Initiative' }).click();
     await page.getByRole('textbox', { name: 'Initiative name' }).fill(initiativeTitle);
     await page.getByRole('textbox', { name: 'Initiative summary' }).fill('Build Capture and ways back to unfinished work.');
@@ -119,7 +119,7 @@ test('finds the personal workflow exploration and implementation from Home after
     await page.getByRole('link', { name: 'Wayfinder map' }).click();
     await page.getByRole('link', { name: 'Open Spec' }).click();
     await expect(page.getByRole('heading', { name: specTitle })).toBeVisible();
-    await page.getByRole('link', { name: 'Source Capture' }).click();
+    await page.getByRole('link', { name: 'Source Topic' }).click();
     await expect(thread).toContainText('A short cue would help me find this again.');
     await expect(thread.getByRole('link', { name: initiativeTitle })).toBeVisible();
     await page.getByRole('link', { name: 'Home', exact: true }).click();
@@ -129,7 +129,7 @@ test('finds the personal workflow exploration and implementation from Home after
     await expect(thread.getByRole('link', { name: 'Open in Paseo', exact: true })).toBeVisible();
     const ticketLink = thread.getByRole('link', { name: '01-build-capture.md' });
     expect(await (await page.request.get(url + await ticketLink.getAttribute('href'))).text()).toBe(markdown);
-    await thread.getByRole('link', { name: 'Source Capture' }).click();
+    await thread.getByRole('link', { name: 'Source Topic' }).click();
     await expect(page.getByTestId('original-capture')).toHaveText(captureText);
   } finally {
     await restored.close();

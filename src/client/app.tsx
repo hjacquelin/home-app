@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Topic, TopicPreview } from '../domain/workflow.ts';
+import { hasActiveThinkingRun } from '../domain/thinking.ts';
+import type { ThreadEntry, Topic, TopicPreview } from '../domain/workflow.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { ActiveTopicControl } from './active-topic-control.tsx';
 import { completeTask, decideThinking, deleteTopic, getArchivedTopics, getLibrary, getPendingWorkspaceCleanup, getTopic, revisitTopic, runTicketDraft, setTopicArchived, startWayfinder } from './api.ts';
@@ -10,10 +11,10 @@ import { HomeFocus } from './home-focus.tsx';
 import { InitiativeForm, InitiativeSpecAction } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
 import { ReminderControls } from './reminder-settings.tsx';
-import { AiContextForm, ThinkingResults } from './thinking-controls.tsx';
+import { AiContextForm } from './thinking-controls.tsx';
 import { TopicEditForm } from './topic-edit-form.tsx';
 import type { TopicEdit } from './topic-edit-form.tsx';
-import { WayfinderScreen } from './wayfinder.tsx';
+import { WayfinderSession, WayfinderScreen } from './wayfinder.tsx';
 import { TopicThread } from './topic-thread.tsx';
 import { UsageReviewResultScreen, UsageReviewScreen } from './usage-review.tsx';
 
@@ -127,19 +128,21 @@ function hasActiveTopicRun(topic: Topic | null) {
   if (!topic) return false;
   return Boolean(
     topic.thread.some(entry => entry.kind === 'task' && entry.status === 'open' && entry.run) ||
-    topic.thinking?.some(session => session.status !== 'ready' && session.status !== 'unfinished') ||
+    hasActiveThinkingRun(topic.thread) ||
     topic.wayfinder?.some(run => run.status !== 'completed' && run.status !== 'no-map'),
   );
 }
 
-type Addition = 'reflection' | 'takeaway' | 'capture' | 'task';
-
-function AddToTopic({ busy, onAdd }: { busy: boolean; onAdd: (edit: Addition) => void }) {
+function AddToTopic({ busy, onAdd, onExplore }: {
+  busy: boolean;
+  onAdd: (edit: TopicEditor) => void;
+  onExplore: () => void;
+}) {
   const addSheet = useRef<HTMLDialogElement>(null);
 
-  function addToTopic(edit: Addition) {
+  function addToTopic(action: () => void) {
     addSheet.current?.close();
-    onAdd(edit);
+    action();
   }
 
   return (
@@ -151,10 +154,13 @@ function AddToTopic({ busy, onAdd }: { busy: boolean; onAdd: (edit: Addition) =>
       <dialog ref={addSheet} className="action-sheet" aria-labelledby="add-to-topic-title">
         <h2 id="add-to-topic-title">Add to Topic</h2>
         <div className="action-list">
-          <button type="button" disabled={busy} aria-label="Add a reflection" onClick={() => addToTopic('reflection')}>Reflection</button>
-          <button type="button" disabled={busy} aria-label="Save a takeaway" onClick={() => addToTopic('takeaway')}>Takeaway</button>
-          <button type="button" disabled={busy} aria-label="Add a related Capture" onClick={() => addToTopic('capture')}>Related Capture</button>
-          <button type="button" disabled={busy} aria-label="Add a task" onClick={() => addToTopic('task')}>Task</button>
+          <button type="button" disabled={busy} aria-label="Add a reflection" onClick={() => addToTopic(() => onAdd('reflection'))}>Reflection</button>
+          <button type="button" disabled={busy} aria-label="Save a takeaway" onClick={() => addToTopic(() => onAdd('takeaway'))}>Takeaway</button>
+          <button type="button" disabled={busy} aria-label="Add a related Capture" onClick={() => addToTopic(() => onAdd('capture'))}>Related Capture</button>
+          <button type="button" disabled={busy} aria-label="Add a task" onClick={() => addToTopic(() => onAdd('task'))}>Task</button>
+          <button type="button" disabled={busy} aria-label="Think it through with AI" onClick={() => addToTopic(() => onAdd('thinking'))}>Think it through with AI</button>
+          <button type="button" disabled={busy} aria-label="Start an Initiative" onClick={() => addToTopic(() => onAdd('start-initiative'))}>Start an Initiative</button>
+          <button type="button" disabled={busy} aria-label="Explore with Wayfinder" onClick={() => addToTopic(onExplore)}>Explore with Wayfinder</button>
         </div>
         <button type="button" onClick={() => addSheet.current?.close()}>Cancel</button>
       </dialog>
@@ -192,7 +198,7 @@ function TopicAvailability({ topic, failed }: { topic: Topic | null; failed: boo
   );
 }
 
-function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, onDelete, children }: {
+function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, onDelete, onExplore, children }: {
   topic: Topic | null;
   failed: boolean;
   notice: string;
@@ -201,6 +207,7 @@ function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, on
   onEdit: (edit: TopicEditor) => void;
   onArchive: () => void;
   onDelete: () => void;
+  onExplore: () => void;
   children?: ReactNode;
 }) {
   const canAdd = Boolean(topic && !topic.archivedAt);
@@ -215,7 +222,7 @@ function TopicFrame({ topic, failed, notice, errors, busy, onEdit, onArchive, on
       <TopicAvailability topic={topic} failed={failed} />
       {errors.filter(Boolean).map(message => <p key={message} className="error" role="alert">{message}</p>)}
       {children}
-      {canAdd && <AddToTopic busy={busy} onAdd={onEdit} />}
+      {canAdd && <AddToTopic busy={busy} onAdd={onEdit} onExplore={onExplore} />}
     </div>
   );
 }
@@ -279,7 +286,7 @@ function useTopicArchive(id: string, archived: boolean, navigate: Navigate, fini
   return { changingArchive, archiveError, changeArchive, removeTopic };
 }
 
-type TopicEditor = TopicEdit | 'capture' | 'link-spec' | { captureId: string } | { thinkingCaptureId: string } | { taskId: string };
+type TopicEditor = TopicEdit | 'capture' | 'link-spec' | 'start-initiative' | 'thinking' | { taskId: string };
 
 function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   editing: TopicEditor;
@@ -295,17 +302,17 @@ function EditTopic({ editing, topic, id, finish, cancel, navigate }: {
   if (editing === 'link-spec') {
     return <InitiativeForm topicId={id} onSaved={updated => finish(updated, 'Spec linked.')} onCancel={cancel} />;
   }
+  if (editing === 'thinking') {
+    return <AiContextForm topicId={id} onStarted={updated => finish(updated, '')} onCancel={cancel} />;
+  }
+  if (editing === 'start-initiative') {
+    return <InitiativeForm topicId={id} starting onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
+  }
   if (typeof editing === 'object') {
     if ('taskId' in editing) {
       return <AiContextForm topicId={id} taskId={editing.taskId}
         onStarted={updated => finish(updated, '')} onCancel={cancel} />;
     }
-    if ('thinkingCaptureId' in editing) {
-      return <AiContextForm topicId={id} captureId={editing.thinkingCaptureId}
-        onStarted={updated => finish(updated, '')} onCancel={cancel} />;
-    }
-    return <InitiativeForm topicId={id} captureId={editing.captureId}
-      onSaved={initiative => navigate('/topics/' + initiative.id)} onCancel={cancel} />;
   }
   return topic && <TopicEditForm topic={topic} edit={editing} onSaved={finish} onCancel={cancel} />;
 }
@@ -370,6 +377,7 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
   const [launchError, setLaunchError] = useState('');
   const [draftError, setDraftError] = useState('');
   const [startingWayfinder, setStartingWayfinder] = useState(false);
+  const wayfinderRequest = useRef<string | null>(null);
   const busy = blocked || completingTask !== null || startingTask !== null || startingWayfinder;
 
   async function markTaskDone(taskId: string) {
@@ -400,12 +408,14 @@ function useThreadActions({ id, blocked, setTopic, setNotice, finish }: {
     }
   }
 
-  async function explore(captureId: string) {
+  async function explore() {
     if (busy) return;
     setStartingWayfinder(true);
     setLaunchError('');
     try {
-      setTopic(await startWayfinder(id, captureId, crypto.randomUUID()));
+      wayfinderRequest.current ??= crypto.randomUUID();
+      setTopic(await startWayfinder(id, wayfinderRequest.current));
+      wayfinderRequest.current = null;
     } catch {
       setLaunchError('Home couldn’t confirm the AI run. Try again.');
     } finally {
@@ -422,6 +432,10 @@ function thinkingApprovalNotice(kind: string | undefined) {
     case 'completion': return 'Task marked done.';
     default: return 'Task added.';
   }
+}
+
+function TopicWayfinderSessions({ topic }: { topic: Topic }) {
+  return <>{topic.wayfinder?.filter(run => !run.sourceCaptureId).map(run => <WayfinderSession key={run.id} run={run} />)}</>;
 }
 
 function TopicScreen({ id, savedTopic, navigate }: {
@@ -452,7 +466,8 @@ function TopicScreen({ id, savedTopic, navigate }: {
     setDecidingThinking(true);
     setDecisionError('');
     setNotice('');
-    const result = topic.thinking?.find(session => session.id === id)?.result;
+    const result = topic.thread.find((entry): entry is Extract<ThreadEntry, { kind: 'thinking-run' }> =>
+      entry.kind === 'thinking-run' && entry.id === id)?.result;
     try {
       const updated = await decideThinking(topic.id, id, decision);
       finish(updated, decision === 'decline' ? 'Suggestion declined.' : thinkingApprovalNotice(result?.kind));
@@ -472,13 +487,12 @@ function TopicScreen({ id, savedTopic, navigate }: {
   return (
     <TopicFrame topic={topic} failed={failed} notice={notice} busy={busy}
       errors={[archiveError, draftError, launchError, completionError, decisionError]}
-      onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic}>
+      onEdit={setEditing} onArchive={changeArchive} onDelete={removeTopic} onExplore={explore}>
       {topic && <>
-        <ThinkingResults topic={topic} busy={readOnly} onDecision={decide} />
+        <TopicWayfinderSessions topic={topic} />
         <TopicThread
           entries={topic.thread}
           wayfinder={topic.wayfinder}
-          onWayfinder={explore}
           previousVisit={previousVisit}
           completingTask={completingTask}
           startingTask={startingTask}
@@ -486,8 +500,7 @@ function TopicScreen({ id, savedTopic, navigate }: {
           busy={readOnly}
           navigate={navigate}
           onMarkTaskDone={markTaskDone}
-          onStartInitiative={captureId => setEditing({ captureId })}
-          onThink={thinkingCaptureId => setEditing({ thinkingCaptureId })}
+          onDecision={decide}
         />
         <TopicDraftActions topic={topic} disabled={readOnly} approving={approvingSpec} onApproving={setApprovingSpec}
           onDraft={startDraft} onLink={() => setEditing('link-spec')} onApproved={updated => finish(updated, 'Spec approved.')} />
@@ -553,3 +566,4 @@ export function App() {
     </>
   );
 }
+

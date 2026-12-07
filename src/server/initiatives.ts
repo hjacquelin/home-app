@@ -30,9 +30,9 @@ function specReference(input: unknown): string | null {
 }
 
 export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, now: () => Date, repoPath: (topicId: string) => string) {
-  app.post<{ Params: TopicParams & { captureId: string }; Body: StartInitiativeBody }>(
-    '/api/topics/:topicId/captures/:captureId/initiative', topicWriteGuard(store), (request, reply) => {
-      const { topicId, captureId } = request.params;
+  app.post<{ Params: TopicParams; Body: StartInitiativeBody }>(
+    '/api/topics/:topicId/initiative', topicWriteGuard(store), (request, reply) => {
+      const { topicId } = request.params;
       const title = captureText(request.body?.title)?.trim();
       const summary = captureText(request.body?.summary)?.trim();
       const input = request.body?.specReference;
@@ -41,8 +41,8 @@ export function registerInitiatives(app: FastifyInstance, store: WorkflowStore, 
       if (input != null && input !== '' && !reference) {
         return reply.code(400).send({ message: referenceError });
       }
-      const result = store.startInitiative(topicId, captureId, title, summary, reference, now().toISOString());
-      if (!result) return reply.code(404).send({ message: 'Capture not found in this Topic.' });
+      const result = store.startInitiative(topicId, title, summary, reference, now().toISOString());
+      if (!result) return reply.code(404).send({ message: 'Topic not found.' });
       return reply.code(result.created ? 201 : 200).send(result.topic);
     },
   );

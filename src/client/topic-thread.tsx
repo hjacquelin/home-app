@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
-import { ActionMenu } from './action-menu.tsx';
 import { reportPath, runStatuses, SessionLinks } from './ai-reports.tsx';
 import type { ThreadEntry } from '../domain/workflow.ts';
 import { SpecLink } from './initiative-controls.tsx';
 import { PageLink, type Navigate } from './page-link.tsx';
+import { ProposalDecision } from './thinking-controls.tsx';
 
 import { WayfinderSession, wayfinderPath } from './wayfinder.tsx';
 import type { WayfinderRun } from '../domain/wayfinder.ts';
@@ -20,13 +20,21 @@ const labels: Record<ThreadEntry['kind'], string> = {
   'initiative-linked': 'Initiative started',
   'spec-linked': 'Spec linked',
   'wayfinder-map': 'Wayfinder map',
+  'thinking-run': 'AI thinking run',
 };
+
+// A thinking entry is an AI thinking report once the AI has returned its response;
+// before that it is still a run, and its status line carries the progress or failure.
+function entryLabel(entry: ThreadEntry): string {
+  return entry.kind === 'thinking-run' && entry.result ? 'AI thinking report' : labels[entry.kind];
+}
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function entryAnchor(entry: ThreadEntry): string | undefined {
   switch (entry.kind) {
     case 'task': return 'task-' + entry.id;
+    case 'plan': return 'plan-' + entry.id;
     case 'original-capture':
     case 'capture': return 'capture-' + entry.id;
   }
@@ -38,10 +46,8 @@ interface ThreadActions {
   startingTask: string | null;
   onRunTask: (taskId: string) => void;
   onMarkTaskDone: (taskId: string) => void;
-  onStartInitiative: (captureId: string) => void;
-  onThink: (captureId: string) => void;
+  onDecision: (id: string, decision: 'accept' | 'decline') => void;
   wayfinder: WayfinderRun[];
-  onWayfinder: (captureId: string) => void;
 }
 
 interface ThreadProps extends Omit<ThreadActions, 'wayfinder'> {
@@ -65,27 +71,11 @@ function ReportEntry({ entry }: { entry: EntryOf<'report'> }) {
   );
 }
 
-function CaptureActions({ id, busy, onThink, wayfinder, onWayfinder, linkedCaptures, onStartInitiative }:
-  Pick<ThreadActions, 'busy' | 'onThink' | 'onWayfinder' | 'onStartInitiative' | 'wayfinder'> & {
-    id: string;
-    linkedCaptures: Set<string | null>;
-  }) {
-  return (
-    <ActionMenu label="Capture actions" className="capture-actions">
-      <button type="button" disabled={busy} onClick={() => onThink(id)}>Think it through with AI</button>
-      {!wayfinder.some(run => run.sourceCaptureId === id && run.status !== 'completed' && run.status !== 'no-map') &&
-        <button type="button" disabled={busy} onClick={() => onWayfinder(id)}>Explore with Wayfinder</button>}
-      <button type="button" disabled={busy || linkedCaptures.has(id)}
-        onClick={() => onStartInitiative(id)}>Start an Initiative</button>
-    </ActionMenu>
-  );
-}
-
 function InitiativeLinks({ entry, navigate }: Pick<ThreadProps, 'navigate'> & { entry: EntryOf<'initiative-started' | 'initiative-linked' | 'spec-linked'> }) {
   return (
     <div className="actions">
-      {entry.kind === 'initiative-started' && entry.sourceTopicId && entry.sourceCaptureId && (
-        <PageLink className="button" href={`/topics/${entry.sourceTopicId}#capture-${entry.sourceCaptureId}`} navigate={navigate}>Source Capture</PageLink>
+      {entry.kind === 'initiative-started' && entry.sourceTopicId && (
+        <PageLink className="button" href={`/topics/${entry.sourceTopicId}`} navigate={navigate}>Source Topic</PageLink>
       )}
       {entry.kind === 'initiative-linked' && (
         <PageLink className="button" href={'/topics/' + entry.initiativeTopicId} navigate={navigate}>{entry.text}</PageLink>
@@ -124,22 +114,58 @@ function TaskActions({ entry, startingTask, completingTask, busy, onRunTask, onM
   );
 }
 
-function EntryContent({ entry, actions, linkedCaptures }: {
-  entry: ThreadEntry;
-  actions: ThreadActions;
-  linkedCaptures: Set<string | null>;
+function approvedTarget(entry: EntryOf<'thinking-run'>, entries: ThreadEntry[]) {
+  if (entry.decision !== 'accept' || !entry.result) return null;
+  if (entry.result.kind === 'task' && entry.taskId) {
+    return entries.some(candidate => candidate.kind === 'task' && candidate.id === entry.taskId)
+      ? { href: '#task-' + entry.taskId, label: 'View approved task' } : null;
+  }
+  // An accepted plan keeps the id of the thinking run that proposed it, so this resolves
+  // to the plan entry anchored at #plan-<runId> in the Thread.
+  if (entry.result.kind === 'plan' &&
+    entries.some(candidate => candidate.kind === 'plan' && candidate.id === entry.id)) {
+    return { href: '#plan-' + entry.id, label: 'View approved plan' };
+  }
+  return null;
+}
+
+function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
+  entry: EntryOf<'thinking-run'>;
+  entries: ThreadEntry[];
+  busy: boolean;
+  onDecision: (id: string, decision: 'accept' | 'decline') => void;
 }) {
+  const result = entry.result;
+  const task = result?.kind === 'completion'
+    ? entries.find((candidate): candidate is Extract<ThreadEntry, { kind: 'task' }> =>
+        candidate.kind === 'task' && candidate.id === result.taskId)
+    : null;
+  const approved = approvedTarget(entry, entries);
+  return <>
+    {entry.captureId && <SourceCapture id={entry.captureId} />}
+    {result && <p className="wording">{result.text}</p>}
+    {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
+    {task && <a href={'#task-' + task.id}>{task.text}</a>}
+    {approved && <a href={approved.href}>{approved.label}</a>}
+    {entry.status !== 'ready' && <p role="status">{runStatuses[entry.status]}</p>}
+    {entry.session && <SessionLinks session={entry.session} />}
+    {entry.decision === null &&
+      <ProposalDecision result={result} busy={busy} onDecision={decision => onDecision(entry.id, decision)} />}
+  </>;
+}
+
+function EntryContent({ entry }: { entry: ThreadEntry }) {
   switch (entry.kind) {
     case 'report':
       return <ReportEntry entry={entry} />;
     case 'initiative-linked':
     case 'wayfinder-map':
+    case 'thinking-run':
       return null;
     case 'original-capture':
     case 'capture':
       return <>
         <p data-testid={entry.kind === 'original-capture' ? 'original-capture' : undefined} className="wording">{entry.text}</p>
-        <CaptureActions id={entry.id} {...actions} linkedCaptures={linkedCaptures} />
       </>;
     default:
       return <p className="wording">{entry.text}</p>;
@@ -155,11 +181,13 @@ function EntryLinks({ entry, navigate }: { entry: ThreadEntry; navigate: Navigat
     case 'wayfinder-map':
       return <div className="actions">
         <a className="button" href={wayfinderPath(entry.id)}>{entry.text}</a>
-        <SourceCapture id={entry.sourceCaptureId} />
+        {entry.sourceCaptureId && <SourceCapture id={entry.sourceCaptureId} />}
       </div>;
     case 'plan':
     case 'task':
       return entry.sourceCaptureId && <SourceCapture id={entry.sourceCaptureId} />;
+    case 'thinking-run':
+      return null;
     case 'initiative-started':
     case 'initiative-linked':
     case 'spec-linked':
@@ -171,16 +199,17 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
   const actions = { ...controls, wayfinder };
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash.startsWith('#task-') || hash.startsWith('#capture-')) {
+    if (hash.startsWith('#task-') || hash.startsWith('#capture-') || hash.startsWith('#plan-')) {
       document.getElementById(hash.slice(1))?.focus();
     }
   }, []);
 
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
-  const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
+  const newCount = additions.filter(entry => !previousVisit || (entry.createdAt !== null && entry.createdAt > previousVisit)).length;
   const latest = additions.at(-1);
+  // The server sorts undated legacy runs ahead of dated entries; head that group once.
+  const hasUndated = entries.some(entry => entry.createdAt === null);
   const pending = entries.filter(entry => entry.kind === 'report').filter(report => !report.reviewedAt);
-  const linkedCaptures = new Set(entries.flatMap(entry => entry.kind === 'initiative-linked' ? [entry.sourceCaptureId] : []));
   const countText = newCount === 1 ? '1 new entry' : newCount ? `${newCount} new entries` : 'No new entries';
   const summary = previousVisit ? `${countText} since your last visit.` :
     newCount ? `${newCount} ${newCount === 1 ? 'addition' : 'additions'} to this Topic.` : 'No additions yet.';
@@ -190,7 +219,8 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
       <section className="resume-summary" aria-label="Resume summary">
         <h2>Resume summary</h2>
         <p>{summary}</p>
-        {latest && <p className="muted">Latest addition · {labels[latest.kind]} · {dateFormat.format(new Date(latest.createdAt))}</p>}
+        {latest && <p className="muted">Latest addition · {entryLabel(latest)}{latest.createdAt &&
+          <> · {dateFormat.format(new Date(latest.createdAt))}</>}</p>}
         {pending.map(report => (
           <a key={report.id} className="button preview" href={reportPath(report.id, true)}>{report.title}</a>
         ))}
@@ -198,16 +228,22 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
       <section aria-label="Thread">
         <h2>Thread</h2>
         <ol className="timeline">
+          {hasUndated && <li className="thread-group"><strong>Earlier runs · start time unknown</strong></li>}
           {entries.map(entry => {
             const anchor = entryAnchor(entry);
             return (
-              <li key={entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
-                <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
-                <strong>{labels[entry.kind]}</strong>
-                <EntryContent entry={entry} actions={actions} linkedCaptures={linkedCaptures} />
+              // An approved plan reuses the id of the thinking run that proposed it, so the
+              // key combines kind and id to stay unique while anchors keep their existing form.
+              <li key={entry.kind + ':' + entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
+                {entry.createdAt && <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>}
+                <strong>{entryLabel(entry)}</strong>
+                <EntryContent entry={entry} />
                 {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
                 <EntryLinks entry={entry} navigate={navigate} />
                 {entry.kind === 'task' && <TaskActions entry={entry} {...actions} />}
+                {entry.kind === 'thinking-run' && (
+                  <ThinkingRunEntry entry={entry} entries={entries} busy={actions.busy} onDecision={actions.onDecision} />
+                )}
               </li>
             );
           })}

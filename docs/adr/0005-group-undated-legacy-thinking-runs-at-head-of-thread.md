@@ -1,0 +1,5 @@
+# Group undated legacy thinking runs at the head of the Thread
+
+Legacy thinking runs persisted no start time, so no genuine start time can be recovered for them. The user approved keeping those runs undated through the migration and grouping them at the head of the Thread under "Earlier runs · start time unknown" in their recorded order, while dated entries stay chronological. The Thread never invents a timestamp for an undated run.
+
+Alternatives considered: stamping recovered rows with the migration time would give them a sortable timestamp, but it would fabricate an ordering the user never experienced and misplace runs relative to Captures and Reflections recorded around them; this approach was implemented briefly and removed. Dropping the undated runs would lose real history. Placing them at the tail would push older runs after newer dated entries and read as recent activity. The approved head-of-Thread grouping keeps recorded sequence intact, marks the runs honestly as undated, and needs no invented data.

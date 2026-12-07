@@ -1,5 +1,9 @@
 ## Agent skills
 
+### Implementation and review
+
+Read `docs/agents/implementation.md` before setting up an implementation worktree, handing off a ticket, or reviewing an ownership change.
+
 ### Issue tracker
 
 Issues and specs live in `.scratch/`. Read `docs/agents/issue-tracker.md` before publishing or fetching tickets or specs, or using Wayfinder.

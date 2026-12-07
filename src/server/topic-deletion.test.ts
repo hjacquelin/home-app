@@ -55,7 +55,7 @@ test('detaches a surviving Initiative and removes a deleted Initiative’s link 
       } })).json();
       const sourceUrl = '/api/topics/' + source.id;
       const initiative = await app.inject({
-        method: 'POST', url: sourceUrl + '/captures/' + source.captures[0].id + '/initiative',
+        method: 'POST', url: sourceUrl + '/initiative',
         payload: { title: 'Gate project', summary: 'Choose a replacement gate' },
       });
       expect(initiative.statusCode).toBe(201);
@@ -230,7 +230,7 @@ test('waits for Wayfinder dispatch and retries dedicated workspace archival afte
     } })).json();
     const url = '/api/topics/' + topic.id;
     const started = Promise.resolve(app.inject({
-      method: 'POST', url: url + '/captures/' + topic.captures[0].id + '/wayfinder',
+      method: 'POST', url: url + '/wayfinder',
       payload: { requestId: randomUUID() },
     }));
     await expect.poll(() => paseo.launches.length).toBe(1);

@@ -488,7 +488,7 @@ test.each([
   const fetchFromServer = fetch;
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     if (url !== '/api/wayfinder/run-42/document' + query) return fetchFromServer(url, init);
-    const response = Promise.resolve(Response.json({ markdown: '# ' + title, captureUrl: '/topics/source#capture-one' }));
+    const response = Promise.resolve(Response.json({ markdown: '# ' + title, source: { url: '/topics/source#capture-one', kind: 'capture' } }));
     requests.push(response);
     return response;
   });
@@ -547,20 +547,18 @@ test('shows a completed report after polling the active Thread past a failed ref
   expect(document.querySelector('.resume-summary a[href="/reports/' + id + '/from-topic"]')?.textContent).toBe('Compare hinges');
 });
 
-test('follows the links between an Initiative and its source Capture', async () => {
+test('follows the links between an Initiative and its source Topic', async () => {
   const saved = (await capture()).json();
   const path = '/topics/' + saved.id;
-  const captureId = saved.captures[0].id;
   const started = await server.inject({
-    method: 'POST', url: '/api' + path + '/captures/' + captureId + '/initiative',
+    method: 'POST', url: '/api' + path + '/initiative',
     payload: { title: 'Repair the gate', summary: 'Replace the hinge', specReference: 'https://example.com/gate' },
   });
   const initiativePath = '/topics/' + started.json().id;
   await open(initiativePath);
   expect(document.querySelector('.timeline a[href="https://example.com/gate"]')?.textContent).toBe('Open Spec');
-  await follow(path + '#capture-' + captureId);
-  expect(document.activeElement?.id).toBe('capture-' + captureId);
-  expect(button('Start an Initiative').disabled).toBe(true);
+  await follow(path);
+  expect(button('Start an Initiative').disabled).toBe(false);
   await follow(initiativePath);
   expect(document.querySelector('h1')?.textContent).toBe('Repair the gate');
 });
@@ -585,12 +583,12 @@ test('leaves modified clicks to the browser and responds to history navigation',
   expect(document.querySelector('h1')?.textContent).toBe('Home');
 });
 
-test('adds an approved plan to the Thread with a link back to its Capture', async () => {
+test('adds an approved plan to the launching Thread', async () => {
   const saved = (await capture()).json();
   const path = '/topics/' + saved.id;
   const captureId = saved.captures[0].id;
   const started = await server.inject({
-    method: 'POST', url: '/api' + path + '/captures/' + captureId + '/thinking',
+    method: 'POST', url: '/api' + path + '/thinking',
     payload: { requestId: randomUUID() },
   });
   expect(started.statusCode).toBe(202);
@@ -600,9 +598,27 @@ test('adds an approved plan to the Thread with a link back to its Capture', asyn
     finalMessage: JSON.stringify({ version: 1, runId: run.id, kind: 'plan', text: 'Measure the hinge first.' }),
   });
   await open(path);
-  expect(thread()).not.toContain('Measure the hinge first.');
+  expect(document.querySelector('.timeline .plan')).toBeNull();
+  expect(thread()).toContain('Measure the hinge first.');
   await click('Approve plan');
   expect(document.querySelector('.notice')?.textContent).toBe('Plan saved.');
-  expect(thread()).toContain('Measure the hinge first.');
-  expect(document.querySelector('.timeline .plan a')?.getAttribute('href')).toBe('#capture-' + captureId);
+  expect(document.querySelector('.timeline .plan')?.textContent).toContain('Measure the hinge first.');
+  expect(document.querySelector('.timeline .plan a')).toBeNull();
+});
+
+
+test('opens Topic thinking from + Add and hides its launch while archived', async () => {
+  const saved = (await capture()).json();
+  const path = '/topics/' + saved.id;
+  await open(path);
+  await add('Think it through with AI');
+  expect(document.querySelector('h1')?.textContent).toBe('Think it through with AI');
+  expect(button('Start thinking with AI')).toBeDefined();
+  await click('Cancel');
+  await add('Think it through with AI');
+  expect(document.querySelector('h1')?.textContent).toBe('Think it through with AI');
+  await click('Cancel');
+  await click('Archive');
+  expect(findButton('Add to Topic')).toBeUndefined();
+  expect(findButton('Think it through with AI')).toBeUndefined();
 });

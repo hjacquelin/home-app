@@ -93,12 +93,26 @@ function snapshotIndex(source, snapshot) {
 }
 
 function mutate(diff, report, options) {
+  const settings = [
+    ['HOME_MUTATION_CONCURRENCY', '--concurrency', ''],
+    ['HOME_MUTATION_SETUP_TIMEOUT_SECONDS', '--setup-timeout', 's'],
+  ];
+  const runnerArgs = [];
+  for (const [name, flag, unit] of settings) {
+    const value = options.env[name];
+    if (value === undefined) continue;
+    if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      throw new Error(name + ' must be a positive integer.');
+    }
+    runnerArgs.push(flag, value + unit);
+  }
+  console.log('Fallow runner settings: ' + (runnerArgs.join(' ') || 'Fallow defaults'));
   try {
     fallow(['mutation', '--diff-file', diff, '--config', '.fallow-mutation.json',
-      '--runtime', process.execPath, '--format', 'json', '--output-file', report], options);
+      '--runtime', process.execPath, '--format', 'json', '--output-file', report, ...runnerArgs], options);
   } catch (error) {
     if (existsSync(report)) checkReport(report);
-    throw new Error('Fallow could not complete staged mutation testing. Check the output above and retry.', { cause: error });
+    throw new Error('Fallow exited without a complete report. For a runner setup timeout, see the runner settings in the README.', { cause: error });
   }
   checkReport(report);
 }

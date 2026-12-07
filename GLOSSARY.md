@@ -14,7 +14,13 @@ A container for related thoughts and work that the user can return to. A Capture
 A **Topic** set aside by the user that retains its **Thread** and can be restored.
 
 **Thread**:
-The content of a Topic, made up of its Captures, Reflections, Takeaways, plans, tasks, and results. The user sees the Thread when they open the Topic.
+The content of a **Topic**, including its **Captures**, **Reflections**, **Takeaways**, **AI thinking reports**, plans, tasks, and results. The user sees the Thread when they open the Topic.
+
+**AI thinking report**:
+The response the AI returns when the user thinks through a **Topic** with AI. The report records any proposal even after the user approves it.
+
+**Thinking run**:
+A single AI session that the user starts by thinking through a **Topic** with AI. The run keeps its place in the **Thread** from its start time, and its **AI thinking report** appears there when the AI responds.
 
 **Reflection**:
 An observation the user adds to a capture, often after thinking about it again or seeing what happened.
@@ -23,7 +29,7 @@ An observation the user adds to a capture, often after thinking about it again o
 An insight the user saves from thinking through a capture for later reflection or reuse.
 
 **Initiative**:
-A separate body of work, such as a software change or a real-world project, that the user explicitly chooses to start. An **Initiative** started from a **Capture** links back to it for as long as the **Capture** exists.
+A separate body of work, such as a software change or a real-world project, that the user explicitly chooses to start. An **Initiative** has its own **Topic**. When started from another **Topic**, it links back to that originating **Topic** for as long as it exists.
 _Avoid_: Project (for the app concept)
 
 **Spec**:

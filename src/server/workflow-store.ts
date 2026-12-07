@@ -93,9 +93,9 @@ export class WorkflowStore {
     this.usageReview = new UsageReviewStore(this.database);
   }
 
-  startInitiative(topicId: string, captureId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
+  startInitiative(topicId: string, title: string, summary: string, specReference: string | null, createdAt: string) {
     return immediateTransaction(this.database, () => {
-      const result = this.initiatives.start(topicId, captureId, title, summary, specReference, createdAt);
+      const result = this.initiatives.start(topicId, title, summary, specReference, createdAt);
       return result && { created: result.created, topic: this.getTopic(result.id)! };
     });
   }
@@ -274,17 +274,17 @@ export class WorkflowStore {
       const sourceCaptureId = sources.get(task.id);
       if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }
-    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.wayfinder.thread(id)]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // Undated legacy thinking runs lead the Thread in recorded order; dated entries stay
+    // chronological. The sort is stable, so equal keys keep their source order.
+    const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.thinking.runs(id), ...this.wayfinder.thread(id)]
+      .sort((a, b) => Number(b.createdAt === null) - Number(a.createdAt === null) || a.createdAt?.localeCompare(b.createdAt ?? '') || 0);
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));
-    const thinking = this.thinking.sessions(id);
     const wayfinder = this.wayfinder.sessions(id);
     const deletionBlocker = topic.archivedAt && this.topicDeletionBlocker(id);
     return {
       ...topic, captures, thread, initiative: this.initiatives.get(id),
-      ...(thinking.length ? { thinking } : {}),
       ...(wayfinder.length ? { wayfinder } : {}),
       ...(deletionBlocker ? { deletionBlocker } : {}),
     };
@@ -345,6 +345,7 @@ export class WorkflowStore {
       this.database.prepare('DELETE FROM topic_revisits WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM topic_thread_entries WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM tasks WHERE topic_id = ?').run(id);
+      this.database.prepare('UPDATE initiatives SET source_topic_id = NULL WHERE source_topic_id = ?').run(id);
       this.database.prepare('DELETE FROM initiatives WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM captures WHERE topic_id = ?').run(id);
       this.database.prepare('DELETE FROM topics WHERE id = ?').run(id);
