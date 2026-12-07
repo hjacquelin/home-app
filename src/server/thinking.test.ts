@@ -577,10 +577,57 @@ test('migrates existing Capture thinking sessions and retains their conversation
     const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
     const run = reopened.thread.find(entry => entry.kind === 'thinking-run');
     expect(run).toMatchObject({ id: requestId, captureId: topic.captures[0].id, result: { text: 'What next?' } });
-    // Recovered legacy runs kept no start time, so they are stamped at migration time
-    // and sort after the entries that already carried timestamps.
-    expect(reopened.thread.at(-1)).toBe(run);
+    // Recovered legacy runs kept no start time: they stay undated and lead the Thread
+    // under the "Earlier runs" grouping instead of inventing a timestamp.
+    expect(run?.createdAt).toBeNull();
+    expect(reopened.thread[0]).toBe(run);
     expect((await app.inject({ method: 'POST', url: '/api/topics/' + topic.id + '/thinking', payload: { requestId: randomUUID() } })).statusCode).toBe(202);
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true });
+  }
+});
+
+test('groups legacy runs without start times ahead of dated entries and keeps recorded order', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'home-thinking-legacy-order-'));
+  const databasePath = join(directory, 'home.sqlite');
+  const paseo = new FakePaseo();
+  let app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+  try {
+    const topic = await save(app, 'A hallway conversation');
+    const first = randomUUID();
+    const second = randomUUID();
+    await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: first } });
+    result(paseo, { kind: 'question', text: 'First?' });
+    await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: second } });
+    result(paseo, { kind: 'question', text: 'Second?' });
+    await app.close();
+    // Simulate a pre-upgrade database: the created_at column does not exist yet.
+    const db = new DatabaseSync(databasePath);
+    db.exec('ALTER TABLE thinking_sessions DROP COLUMN created_at');
+    db.close();
+    app = createApp({ databasePath, ai: { paseo, repository: process.cwd() } });
+    const reopened = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+    const legacy = reopened.thread.filter(entry => entry.kind === 'thinking-run');
+    expect(legacy.map(entry => entry.id)).toEqual([first, second]);
+    expect(legacy.map(entry => entry.createdAt)).toEqual([null, null]);
+    // Undated runs lead the Thread in recorded order; dated entries follow chronologically.
+    expect(reopened.thread[0]).toBe(legacy[0]);
+    expect(reopened.thread[1]).toBe(legacy[1]);
+    const capture = reopened.thread.find(entry => entry.kind === 'original-capture');
+    expect(capture).toBeDefined();
+    expect(reopened.thread.indexOf(capture!)).toBe(2);
+    // A run started after the upgrade carries its real start time and sorts after them.
+    const third = randomUUID();
+    expect((await app.inject({ method: 'POST', url: thinkingUrl(topic), payload: { requestId: third } })).statusCode).toBe(202);
+    const after = (await app.inject('/api/topics/' + topic.id)).json<Topic>();
+    const runs = after.thread.filter(entry => entry.kind === 'thinking-run');
+    expect(runs).toHaveLength(3);
+    const newRun = runs.find(entry => entry.id === third);
+    expect(typeof newRun?.createdAt).toBe('string');
+    expect(after.thread.indexOf(newRun!)).toBeGreaterThan(reopened.thread.indexOf(capture!));
+    // Each legacy report stays visible exactly once.
+    expect(runs.filter(entry => entry.id === first || entry.id === second)).toHaveLength(2);
   } finally {
     await app.close();
     rmSync(directory, { recursive: true });

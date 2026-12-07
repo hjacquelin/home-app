@@ -262,6 +262,9 @@ label[for="task-owner"] { margin-top: 12px; }
 .timeline .task::before { border-radius: 2px; background: #527480; }
 .timeline .reflection::before { border-radius: 2px; background: #777769; }
 .timeline .takeaway::before { border-radius: 1px; transform: rotate(45deg); background: #815c31; }
+.timeline .thread-group { padding-bottom: 8px; }
+.timeline .thread-group::before { display: none; }
+.timeline .thread-group strong { font-size: var(--text-small); font-weight: 600; }
 
 .review-queue {
   margin: 12px 0 16px;

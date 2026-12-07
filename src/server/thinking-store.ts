@@ -20,7 +20,7 @@ type RunRow = {
   result: string | null;
   decision: 'accept' | 'decline' | null;
   taskId: string | null;
-  createdAt: string;
+  createdAt: string | null;
 };
 
 type PendingSession = RunIntent & { hostId: string | null; confirmed: number };
@@ -108,13 +108,10 @@ export class ThinkingStore {
       `);
     });
     const createdColumn = database.prepare("SELECT name FROM pragma_table_info('thinking_sessions') WHERE name = 'created_at'").get();
-    immediateTransaction(database, () => {
-      if (!createdColumn) database.exec('ALTER TABLE thinking_sessions ADD COLUMN created_at TEXT');
-      // Legacy runs persisted no start time (only decided_at), so no exact timestamp can be
-      // recovered for them; stamp the migration time and keep insertion order. A display
-      // fallback for these runs is pending a user decision.
-      database.exec("UPDATE thinking_sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE created_at IS NULL");
-    });
+    // Legacy runs persisted no start time (only decided_at), so none can be recovered for
+    // them. Leave created_at NULL: the Thread groups those runs under "Earlier runs ·
+    // start time unknown" in recorded order instead of inventing a timestamp.
+    if (!createdColumn) database.exec('ALTER TABLE thinking_sessions ADD COLUMN created_at TEXT');
   }
 
   deleteTopicSessions(topicId: string): void {
@@ -258,7 +255,7 @@ export class ThinkingStore {
   private runRows(topicId: string): RunRow[] {
     return this.database.prepare(`
       SELECT id, capture_id AS captureId, status, host_id AS hostId, agent_id AS agentId,
-        result, decision, task_id AS taskId, COALESCE(created_at, '') AS createdAt, session_confirmed AS sessionConfirmed
+        result, decision, task_id AS taskId, created_at AS createdAt, session_confirmed AS sessionConfirmed
       FROM thinking_sessions WHERE topic_id = ? ORDER BY rowid
     `).all(topicId) as unknown as RunRow[];
   }
@@ -273,7 +270,8 @@ export class ThinkingStore {
     };
   }
 
-  // Insertion order; the Thread re-sorts entries by start time when it assembles them.
+  // Insertion order (recorded order for undated legacy runs); the Thread re-sorts entries
+  // by start time when it assembles them, keeping undated runs ahead of dated ones.
   runs(topicId: string): ThinkingRun[] {
     return this.runRows(topicId).map(row => this.toRun(row));
   }

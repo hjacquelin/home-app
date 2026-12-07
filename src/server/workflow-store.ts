@@ -274,8 +274,10 @@ export class WorkflowStore {
       const sourceCaptureId = sources.get(task.id);
       if (sourceCaptureId) task.sourceCaptureId = sourceCaptureId;
     }
+    // Undated legacy thinking runs lead the Thread in recorded order; dated entries stay
+    // chronological. The sort is stable, so equal keys keep their source order.
     const thread = [...notes, ...this.initiatives.entries(id), ...tasks, ...this.ai.topicReports(id), ...this.thinking.plans(id), ...this.thinking.runs(id), ...this.wayfinder.thread(id)]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      .sort((a, b) => Number(b.createdAt === null) - Number(a.createdAt === null) || a.createdAt?.localeCompare(b.createdAt ?? '') || 0);
     const captures = notes
       .filter(({ kind }) => kind === 'original-capture' || kind === 'capture')
       .map(({ id, text, createdAt }) => ({ id, text, createdAt }));

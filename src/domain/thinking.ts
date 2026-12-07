@@ -15,9 +15,10 @@ export interface ThinkingSession {
 }
 
 export interface ThinkingRun {
+  /** Start time; null for legacy runs recovered without a recorded start time. */
+  createdAt: string | null;
   id: string;
   kind: 'thinking-run';
-  createdAt: string;
   captureId: string | null;
   status: ThinkingSession['status'];
   session: AiSession | null;

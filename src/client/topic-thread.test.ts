@@ -275,3 +275,27 @@ test('shows only unreviewed reports in Resume summary and keeps ticket links in 
   expect(thread.querySelector('a[href="/reports/reviewed/from-topic"]')?.textContent).toBe('Earlier report');
   expect(thread.querySelector('a[href="https://example.test/ticket"]')?.textContent).toBe('Cut hinges');
 });
+
+test('groups runs without a start time under an Earlier runs heading', async () => {
+  const legacy = { ...baseRun, id: 'legacy-run', createdAt: null };
+  await show([legacy, { ...baseRun, id: 'dated-run' }]);
+  const group = container.querySelector('.thread-group');
+  expect(group?.textContent).toBe('Earlier runs · start time unknown');
+  const items = Array.from(container.querySelectorAll('.timeline > li'));
+  expect(items[0]).toBe(group);
+  // The undated entry carries no timestamp; dated entries keep theirs.
+  expect(items[1]?.querySelector('time')).toBeNull();
+  expect(items[2]?.querySelector('time')).not.toBeNull();
+});
+
+test('does not show the Earlier runs heading when every entry has a start time', async () => {
+  await show([{ ...baseRun }]);
+  expect(container.querySelector('.thread-group')).toBeNull();
+});
+
+test('keeps the resume summary valid when the latest entry has no start time', async () => {
+  await show([{ ...baseRun, id: 'legacy-run', createdAt: null }]);
+  const latest = container.querySelector('.resume-summary .muted');
+  expect(latest?.textContent).toBe('Latest addition · AI thinking');
+  expect(container.textContent).not.toContain('1970');
+});

@@ -199,8 +199,10 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
   }, []);
 
   const additions = entries.filter(entry => entry.kind !== 'original-capture');
-  const newCount = additions.filter(entry => !previousVisit || entry.createdAt > previousVisit).length;
+  const newCount = additions.filter(entry => !previousVisit || (entry.createdAt !== null && entry.createdAt > previousVisit)).length;
   const latest = additions.at(-1);
+  // The server sorts undated legacy runs ahead of dated entries; head that group once.
+  const hasUndated = entries.some(entry => entry.createdAt === null);
   const pending = entries.filter(entry => entry.kind === 'report').filter(report => !report.reviewedAt);
   const countText = newCount === 1 ? '1 new entry' : newCount ? `${newCount} new entries` : 'No new entries';
   const summary = previousVisit ? `${countText} since your last visit.` :
@@ -211,7 +213,8 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
       <section className="resume-summary" aria-label="Resume summary">
         <h2>Resume summary</h2>
         <p>{summary}</p>
-        {latest && <p className="muted">Latest addition · {labels[latest.kind]} · {dateFormat.format(new Date(latest.createdAt))}</p>}
+        {latest && <p className="muted">Latest addition · {labels[latest.kind]}{latest.createdAt &&
+          <> · {dateFormat.format(new Date(latest.createdAt))}</>}</p>}
         {pending.map(report => (
           <a key={report.id} className="button preview" href={reportPath(report.id, true)}>{report.title}</a>
         ))}
@@ -219,11 +222,12 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
       <section aria-label="Thread">
         <h2>Thread</h2>
         <ol className="timeline">
+          {hasUndated && <li className="thread-group"><strong>Earlier runs · start time unknown</strong></li>}
           {entries.map(entry => {
             const anchor = entryAnchor(entry);
             return (
               <li key={entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
-                <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>
+                {entry.createdAt && <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>}
                 <strong>{labels[entry.kind]}</strong>
                 <EntryContent entry={entry} />
                 {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
