@@ -8,6 +8,10 @@ Run `./scripts/setup-worktree.ps1` from PowerShell in a fresh worktree. Run the 
 
 Include the ticket and spec links, the user-approved test entry points, and the behavior and checks that must pass before the ticket is complete. Treat an approval already recorded in the spec or conversation as confirmation for the same test approach. Ask again when the approach needs a material change.
 
+## Check pre-upgrade claims before publishing a spec
+
+When a requirement makes a claim about historical records, inspect the pre-upgrade schema first and demonstrate the claim on a representative old record before the spec is published. When an old record is not available, settle the fallback behavior in the spec instead of leaving the claim assumed.
+
 ## Plan and review an ownership change
 
 Add applicable acceptance criteria to the ticket before implementation:
