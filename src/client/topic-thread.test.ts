@@ -108,14 +108,15 @@ test('keeps task actions disabled while the Thread is busy', async () => {
   expect(markTaskDone).not.toHaveBeenCalled();
 });
 
-test('shows the pending state and Paseo links of a running AI thinking run', async () => {
+test('labels a pending thinking run as a run and keeps its status', async () => {
   const running: ThinkingRun = {
     ...baseRun, status: 'awaiting-permission',
     session: { nativeUrl: 'paseo://agent/one', browserUrl: 'https://paseo.example/agent/one' },
   };
   await show([running]);
   const entry = container.querySelector('li.thinking-run')!;
-  expect(entry.textContent).toContain('AI thinking');
+  expect(entry.querySelector('strong')?.textContent).toBe('AI thinking run');
+  expect(entry.textContent).not.toContain('AI thinking report');
   expect(entry.querySelector('[role=status]')?.textContent).toBe('Awaiting permission in Paseo');
   expect(Array.from(entry.querySelectorAll('a'), link => link.getAttribute('href'))).toEqual([
     '#capture-original', 'paseo://agent/one', 'https://paseo.example/agent/one',
@@ -154,7 +155,7 @@ test('exposes approval and decline only for actionable AI thinking results', asy
   expect(entry.querySelector('button')?.textContent).toBe('Accept completion');
 });
 
-test('replaces the approval controls with a link to the accepted task', async () => {
+test('replaces the approval controls with a link to the accepted task and keeps the proposed owner visible', async () => {
   await show([
     baseTask,
     { ...baseRun, captureId: null, taskId: 'target', decision: 'accept',
@@ -163,7 +164,7 @@ test('replaces the approval controls with a link to the accepted task', async ()
   const entry = container.querySelector('li.thinking-run')!;
   expect(entry.textContent).toContain('Measure the hinge.');
   expect(entry.querySelector('a[href="#task-target"]')?.textContent).toBe('View approved task');
-  expect(entry.textContent).not.toContain('Proposed owner');
+  expect(entry.textContent).toContain('Proposed owner · AI');
   expect(entry.querySelector('button')).toBeNull();
 });
 
@@ -179,7 +180,7 @@ test('omits the approved task link when the task entry is gone', async () => {
   expect(entry.querySelector('button')).toBeNull();
 });
 
-test('keeps a declined report in place without controls or approval links', async () => {
+test('keeps a declined report in place without controls or approval links and keeps the proposed owner visible', async () => {
   await show([
     baseTask,
     { ...baseRun, captureId: null, taskId: 'target', decision: 'decline',
@@ -188,7 +189,7 @@ test('keeps a declined report in place without controls or approval links', asyn
   const entry = container.querySelector('li.thinking-run')!;
   expect(entry.textContent).toContain('Measure the hinge.');
   expect(entry.querySelector('a[href="#task-target"]')).toBeNull();
-  expect(entry.textContent).not.toContain('Proposed owner');
+  expect(entry.textContent).toContain('Proposed owner · AI');
   expect(entry.querySelector('button')).toBeNull();
 });
 
@@ -203,6 +204,31 @@ test('links an accepted plan proposal to its plan entry', async () => {
   expect(entry.querySelector('a[href="#plan-run"]')?.textContent).toBe('View approved plan');
   expect(entry.querySelector('button')).toBeNull();
   expect(container.querySelector('li.plan')?.textContent).toContain('Measure before replacing.');
+});
+
+test('renders an approved plan and its thinking run sharing an id without duplicate key warnings', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await show([
+    { kind: 'plan', id: 'run', text: 'Measure before replacing.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept',
+      result: { kind: 'plan', text: 'Measure the hinge, then choose a replacement.' } },
+  ]);
+  // Reconcile a second render (e.g. after reload) over the same shared-id entries.
+  await show([
+    { kind: 'plan', id: 'run', text: 'Measure before replacing.', createdAt, sourceCaptureId: null },
+    { ...baseRun, captureId: null, decision: 'accept',
+      result: { kind: 'plan', text: 'Measure the hinge, then choose a replacement.' } },
+  ]);
+  const duplicateKeyWarnings = errors.mock.calls
+    .map(call => call.join(' '))
+    .filter(message => message.includes('unique') && message.includes('key'));
+  expect(duplicateKeyWarnings).toEqual([]);
+  errors.mockRestore();
+  // Both entries stay in the Thread and the run link still resolves to the plan anchor.
+  expect(container.querySelectorAll('li.plan')).toHaveLength(1);
+  expect(container.querySelectorAll('li.thinking-run')).toHaveLength(1);
+  expect(container.querySelector('li.thinking-run a[href="#plan-run"]')).not.toBeNull();
+  expect(container.querySelector('#plan-run')?.textContent).toContain('Measure before replacing.');
 });
 
 test('omits the plan link when no plan entry matches the run', async () => {
@@ -258,8 +284,17 @@ test('links a completed thinking run to its task entry, not an earlier entry wit
 test('shows an unfinished AI thinking run status inside its Thread entry', async () => {
   await show([{ ...baseRun, status: 'unfinished', captureId: null }]);
   const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('strong')?.textContent).toBe('AI thinking run');
+  expect(entry.textContent).not.toContain('AI thinking report');
   expect(entry.querySelector('[role=status]')?.textContent).toBe('AI run unfinished');
   expect(entry.querySelector('button')).toBeNull();
+});
+
+test('labels a thinking entry as an AI thinking report once the AI has responded', async () => {
+  await show([{ ...baseRun, result: { kind: 'question', text: 'Which hinge?' } }]);
+  const entry = container.querySelector('li.thinking-run')!;
+  expect(entry.querySelector('strong')?.textContent).toBe('AI thinking report');
+  expect(entry.textContent).toContain('Which hinge?');
 });
 
 test('shows only unreviewed reports in Resume summary and keeps ticket links in the Thread', async () => {
@@ -296,6 +331,6 @@ test('does not show the Earlier runs heading when every entry has a start time',
 test('keeps the resume summary valid when the latest entry has no start time', async () => {
   await show([{ ...baseRun, id: 'legacy-run', createdAt: null }]);
   const latest = container.querySelector('.resume-summary .muted');
-  expect(latest?.textContent).toBe('Latest addition · AI thinking');
+  expect(latest?.textContent).toBe('Latest addition · AI thinking run');
   expect(container.textContent).not.toContain('1970');
 });

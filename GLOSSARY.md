@@ -17,7 +17,7 @@ A **Topic** set aside by the user that retains its **Thread** and can be restore
 The content of a **Topic**, including its **Captures**, **Reflections**, **Takeaways**, **AI thinking reports**, plans, tasks, and results. The user sees the Thread when they open the Topic.
 
 **AI thinking report**:
-The response the AI returns when the user thinks through a **Topic** with AI. The report keeps its place in the **Thread** from the start of the run and records any proposal even after the user approves it.
+The response the AI returns when the user thinks through a **Topic** with AI. The report records any proposal even after the user approves it.
 
 **Thinking run**:
 A single AI session that the user starts by thinking through a **Topic** with AI. The run keeps its place in the **Thread** from its start time, and its **AI thinking report** appears there when the AI responds.

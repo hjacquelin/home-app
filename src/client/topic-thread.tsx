@@ -20,8 +20,14 @@ const labels: Record<ThreadEntry['kind'], string> = {
   'initiative-linked': 'Initiative started',
   'spec-linked': 'Spec linked',
   'wayfinder-map': 'Wayfinder map',
-  'thinking-run': 'AI thinking',
+  'thinking-run': 'AI thinking run',
 };
+
+// A thinking entry is an AI thinking report once the AI has returned its response;
+// before that it is still a run, and its status line carries the progress or failure.
+function entryLabel(entry: ThreadEntry): string {
+  return entry.kind === 'thinking-run' && entry.result ? 'AI thinking report' : labels[entry.kind];
+}
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -138,7 +144,7 @@ function ThinkingRunEntry({ entry, entries, busy, onDecision }: {
   return <>
     {entry.captureId && <SourceCapture id={entry.captureId} />}
     {result && <p className="wording">{result.text}</p>}
-    {result?.kind === 'task' && entry.decision === null && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
+    {result?.kind === 'task' && <p className="muted">Proposed owner · {result.owner === 'ai' ? 'AI' : 'You'}</p>}
     {task && <a href={'#task-' + task.id}>{task.text}</a>}
     {approved && <a href={approved.href}>{approved.label}</a>}
     {entry.status !== 'ready' && <p role="status">{runStatuses[entry.status]}</p>}
@@ -213,7 +219,7 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
       <section className="resume-summary" aria-label="Resume summary">
         <h2>Resume summary</h2>
         <p>{summary}</p>
-        {latest && <p className="muted">Latest addition · {labels[latest.kind]}{latest.createdAt &&
+        {latest && <p className="muted">Latest addition · {entryLabel(latest)}{latest.createdAt &&
           <> · {dateFormat.format(new Date(latest.createdAt))}</>}</p>}
         {pending.map(report => (
           <a key={report.id} className="button preview" href={reportPath(report.id, true)}>{report.title}</a>
@@ -226,9 +232,11 @@ export function TopicThread({ entries, previousVisit, navigate, wayfinder = [], 
           {entries.map(entry => {
             const anchor = entryAnchor(entry);
             return (
-              <li key={entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
+              // An approved plan reuses the id of the thinking run that proposed it, so the
+              // key combines kind and id to stay unique while anchors keep their existing form.
+              <li key={entry.kind + ':' + entry.id} className={entry.kind} id={anchor} tabIndex={anchor ? -1 : undefined}>
                 {entry.createdAt && <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))}</time>}
-                <strong>{labels[entry.kind]}</strong>
+                <strong>{entryLabel(entry)}</strong>
                 <EntryContent entry={entry} />
                 {wayfinder.filter(run => run.sourceCaptureId === entry.id).map(run => <WayfinderSession key={run.id} run={run} />)}
                 <EntryLinks entry={entry} navigate={navigate} />
